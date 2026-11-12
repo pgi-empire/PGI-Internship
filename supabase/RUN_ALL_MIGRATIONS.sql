@@ -28,40 +28,43 @@ ON CONFLICT (slug) DO UPDATE SET
   name = 'Winter Internship 2026',
   updated_at = now();
 
-INSERT INTO public.courses (title, description, duration, skills, benefits)
-SELECT v.title, v.description, v.duration, v.skills::text[], v.benefits::text[]
+UPDATE public.courses
+SET active = false
+WHERE lower(trim(title)) NOT IN (
+  'web development & full stack development',
+  'app development',
+  'python programming',
+  'artificial intelligence & machine learning',
+  'data science & analytics',
+  'ui/ux design',
+  'iot & embedded systems',
+  'human resource management',
+  'marketing',
+  'finance & accounting',
+  'digital marketing',
+  'business development',
+  'sales'
+);
+
+INSERT INTO public.courses (title, description, duration, skills, benefits, base_price_paise, active)
+SELECT v.title, v.description, v.duration, v.skills::text[], v.benefits::text[], 999900, true
 FROM (VALUES
-  (
-    'Web Development & Cloud Deployment',
-    'Learn how responsive web applications are structured, styled, built interactively, and published live.',
-    '10 Days (30 Hours)',
-    '{HTML5,CSS3 Flexbox & Grid,JavaScript ES6+,DOM Manipulation,Git & GitHub,GitHub Pages Deployment}',
-    '{Live Project Hosting,Portfolio Review,Code Mentorship}'
-  ),
-  (
-    'Mobile App Development',
-    'Master mobile interface architecture, app logic, cloud data storage, device sensors, and Android APK packaging.',
-    '10 Days (30 Hours)',
-    '{Mobile UI/UX Design,MIT App Inventor,App Logic & Event Blocks,CloudDB Storage,Device Sensors,Android APK Packaging}',
-    '{Real-World App Build,Mobile Testing,Deployment Guide}'
-  ),
-  (
-    'Digital Operations & Agile Management',
-    'Agile delivery lifecycle, sprint planning, workflow automation, quality assurance, and team communication.',
-    '10 Days (30 Hours)',
-    '{Agile & Scrum,Sprint Planning,Jira & Trello Workflows,Process Quality Assurance,Cross-Functional Communication}',
-    '{Industry Case Studies,Workflow Templates,Managerial Review}'
-  ),
-  (
-    'Business Analysis & Tech Communication',
-    'Requirements engineering, BRD/FRD documentation, process flowcharts, wireframing, and client presentations.',
-    '10 Days (30 Hours)',
-    '{BRD & FRD Authoring,Process Flowcharts,Wireframing,Data Analysis with Excel,Executive Presentation}',
-    '{Real-World Case Study,Requirements Dossier,Executive Feedback}'
-  )
+  ('Web Development & Full Stack Development', 'Learn how websites are structured, styled, made interactive, tested, and published online. Build a simple website using HTML, CSS, and JavaScript, then learn the basics of full-stack development.', '10 Days (30 Hours)', '{Visual Studio Code,Google Chrome,HTML,CSS,JavaScript,GitHub,GitHub Pages}', '{Official Completion Certificate,Complimentary 1-Page Project Report,30 Hours Live Practical Training}'),
+  ('App Development', 'Learn mobile app design, user interactions, app logic, data storage, testing, and basic Android-style app building using MIT App Inventor.', '10 Days (30 Hours)', '{MIT App Inventor,Browser,Android phone or emulator,TinyDB}', '{Official Completion Certificate,Complimentary 1-Page Project Report,30 Hours Live Practical Training}'),
+  ('Python Programming', 'Learn the basics of Python through short coding exercises. Practise using input, conditions, loops, functions, files, and simple automation.', '10 Days (30 Hours)', '{Python 3,IDLE or Visual Studio Code,Terminal,Basic Python modules}', '{Official Completion Certificate,Complimentary 1-Page Project Report,30 Hours Live Practical Training}'),
+  ('Artificial Intelligence & Machine Learning', 'Understand everyday uses of AI and learn beginner-level machine learning concepts. Explore simple datasets, model training, and responsible use of AI tools.', '10 Days (30 Hours)', '{Beginner-friendly AI tools,Google Colab or Jupyter Notebook,Sample datasets,Spreadsheet software}', '{Official Completion Certificate,Complimentary 1-Page Project Report,30 Hours Live Practical Training}'),
+  ('Data Science & Analytics', 'Learn how to collect, organize, clean, understand, and present data. Use simple spreadsheet exercises and beginner Python tools to create charts and reports.', '10 Days (30 Hours)', '{Microsoft Excel or Google Sheets,Python,Google Colab or Jupyter Notebook,Pandas,Power BI}', '{Official Completion Certificate,Complimentary 1-Page Project Report,30 Hours Live Practical Training}'),
+  ('UI/UX Design', 'Learn how to plan and design easy-to-use website and mobile app screens. Practise layouts, colours, typography, wireframes, and clickable prototypes.', '10 Days (30 Hours)', '{Figma,Browser,Paper and pencil for early wireframes}', '{Official Completion Certificate,Complimentary 1-Page Project Report,30 Hours Live Practical Training}'),
+  ('IoT & Embedded Systems', 'Understand how sensors and small electronic boards work together to collect information and control devices. Build simple beginner projects using a microcontroller.', '10 Days (30 Hours)', '{Arduino IDE,Arduino or ESP32 board,Breadboard,LEDs & resistors,Basic sensors,USB cable}', '{Official Completion Certificate,Complimentary 1-Page Project Report,30 Hours Live Practical Training}'),
+  ('Human Resource Management', 'Understand the basic work of an HR team, from finding candidates and arranging interviews to onboarding employees and maintaining records.', '10 Days (30 Hours)', '{Microsoft Excel or Google Sheets,Word or Google Docs,Email,Sample HR forms}', '{Official Completion Certificate,Complimentary 1-Page Project Report,30 Hours Live Practical Training}'),
+  ('Marketing', 'Learn how businesses understand customers, study competitors, plan marketing activities, and communicate the value of a product or service.', '10 Days (30 Hours)', '{Google Forms,Spreadsheets,Presentation software,Internet research}', '{Official Completion Certificate,Complimentary 1-Page Project Report,30 Hours Live Practical Training}'),
+  ('Finance & Accounting', 'Learn basic accounting and financial concepts using easy examples. Practise recording transactions, preparing simple summaries, and managing a basic budget.', '10 Days (30 Hours)', '{Microsoft Excel or Google Sheets,Calculator,Sample invoices and receipts}', '{Official Completion Certificate,Complimentary 1-Page Project Report,30 Hours Live Practical Training}'),
+  ('Digital Marketing', 'Learn how businesses promote products and services online. Practise creating content, understanding social media, and exploring basic SEO and campaign results.', '10 Days (30 Hours)', '{Canva,Social media platforms,Google Trends,Google Search,Spreadsheets}', '{Official Completion Certificate,Complimentary 1-Page Project Report,30 Hours Live Practical Training}'),
+  ('Business Development', 'Understand how businesses find new opportunities, connect with potential clients, maintain relationships, and plan activities that support business growth.', '10 Days (30 Hours)', '{Spreadsheets,Email,Presentation software,Public business directories}', '{Official Completion Certificate,Complimentary 1-Page Project Report,30 Hours Live Practical Training}'),
+  ('Sales', 'Learn the basic sales process, how to understand customer needs, explain products clearly, respond to questions, and maintain simple sales records.', '10 Days (30 Hours)', '{Spreadsheets,Email,Presentation software,Sample product catalogue or brochure}', '{Official Completion Certificate,Complimentary 1-Page Project Report,30 Hours Live Practical Training}')
 ) AS v(title, description, duration, skills, benefits)
 WHERE NOT EXISTS (
-  SELECT 1 FROM public.courses c WHERE lower(c.title) = lower(v.title)
+  SELECT 1 FROM public.courses c WHERE lower(trim(c.title)) = lower(trim(v.title))
 );
 
 -- ---------------------------------------------------------------------
@@ -379,10 +382,7 @@ CREATE POLICY "Mentors manageable by admins only"
 
 INSERT INTO public.mentors (name, email, phone, domain, title, bio)
 VALUES
-  ('Dr. K. Ravindran', 'ravindran.k@plantgreeninertia.com', '+91 94440 12345', 'Web Development & Cloud Architecture', 'Lead Academic Architect & Principal Mentor', '18+ years in distributed systems, full-stack enterprise architecture, and student mentorship.'),
-  ('Prof. Meenakshi Sundaram', 'meenakshi.s@plantgreeninertia.com', '+91 94440 23456', 'Android & Mobile Development', 'Mobile Systems Specialist', 'Ex-Samsung lead engineer, specializing in Android OS internals, MIT App Inventor, and edge mobile computing.'),
-  ('Arunachalam S.', 'arunachalam.s@plantgreeninertia.com', '+91 94440 34567', 'Digital Marketing & Growth', 'Head of Growth Engineering', 'Digital marketing director with expertise in SEO, analytics funnels, and enterprise acquisition campaigns.'),
-  ('Divya Bharathi', 'divya.b@plantgreeninertia.com', '+91 94440 45678', 'Business Analytics & Data', 'Senior Data Strategist', 'Analytics consultant focused on PowerBI, SQL warehousing, and predictive market modeling.')
+  ('DHAKSHANA MOORTHY', 'checkmail@dhakshanamoorthy.in', '7708668085', 'Web Development', 'Mentor', '')
 ON CONFLICT (email) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS public.certificates (
@@ -564,6 +564,11 @@ CREATE TABLE IF NOT EXISTS public.recorded_videos (
 );
 
 CREATE INDEX IF NOT EXISTS idx_recorded_videos_created ON public.recorded_videos(created_at DESC);
+
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS mode text;
+ALTER TABLE public.enrollments ADD COLUMN IF NOT EXISTS mode text;
+ALTER TABLE public.questions ADD COLUMN IF NOT EXISTS category text NOT NULL DEFAULT 'tech';
+CREATE INDEX IF NOT EXISTS idx_questions_category_active ON public.questions(category, active);
 
 COMMIT;
 

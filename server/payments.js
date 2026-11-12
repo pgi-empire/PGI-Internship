@@ -7,7 +7,10 @@ import {
   TEST_COUPON_PAISE,
   isTestCoupon,
   isTestCouponEnabled,
-  isTestCouponExplicitlyDisabled
+  isTestCouponExplicitlyDisabled,
+  resolveModeAndTiming,
+  resolveEnrolledCourseTrack,
+  filterAndSortOfficialCourses
 } from './logic.js';
 import {
   resolveCouponByCode,
@@ -41,10 +44,7 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
     try {
       const { data } = await db.from('courses').select('id,title,description,duration,skills,benefits,base_price_paise').eq('active', true);
       if (data && data.length) {
-        courses = data.map(c => ({
-          ...c,
-          base_price_paise: Number(c.base_price_paise) || BASE_PRICE_PAISE
-        }));
+        courses = filterAndSortOfficialCourses(data, BASE_PRICE_PAISE);
       }
     } catch {}
     res.json(courses);
@@ -137,10 +137,47 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
     return { prof, studentId, receiptNo, portalPassword, userEmail };
   }
 
+  async function resolveUserChosenMode(userId, emailHint = '') {
+    let rawMode = null;
+    try {
+      if (userId) {
+        const [{ data: prof }, { data: authData }] = await Promise.all([
+          db.from('profiles').select('mode').eq('id', userId).maybeSingle(),
+          db.auth?.admin?.getUserById ? db.auth.admin.getUserById(userId) : Promise.resolve({ data: null })
+        ]);
+        rawMode = prof?.mode || authData?.user?.user_metadata?.mode || null;
+        if (!emailHint && authData?.user?.email) emailHint = authData.user.email;
+      }
+    } catch {}
+
+    const emailLower = String(emailHint || '').trim().toLowerCase();
+    if (!rawMode && emailLower) {
+      try {
+        const { data: appRec } = await db.from('internship_applications')
+          .select('mode')
+          .ilike('email', emailLower)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (appRec?.mode) rawMode = appRec.mode;
+      } catch {}
+      if (!rawMode && localApplications) {
+        for (const a of localApplications.values()) {
+          if (String(a.email || '').toLowerCase() === emailLower && a.mode) {
+            rawMode = a.mode;
+            break;
+          }
+        }
+      }
+    }
+    return resolveModeAndTiming(rawMode);
+  }
+
   // Idempotent enrollment persistence
   async function enroll({ userId, course, coupon, kind, orderId, amount, txRef, studentId, receiptNo, batchId, isTest }) {
     const testCoupon = isTestCoupon(coupon);
     const testTx = Boolean(isTest || testCoupon || Number(amount) === TEST_COUPON_PAISE);
+    const chosenModeInfo = await resolveUserChosenMode(userId);
     const enrRecord = {
       user_id: userId,
       batch_id: batchId ?? coupon.batch_id ?? null,
@@ -153,6 +190,7 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
       student_id: studentId || null,
       receipt_no: receiptNo || null,
       status: 'active',
+      mode: chosenModeInfo.mode,
       is_test: testTx,
       coupon_code: coupon.code || null
     };
@@ -164,10 +202,16 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
         const legacyRecord = { ...enrRecord, coupon_id: coupon.id };
         delete legacyRecord.is_test;
         delete legacyRecord.coupon_code;
+        delete legacyRecord.mode;
         res = await db.from('enrollments').insert(legacyRecord).select().single();
       }
       if (!res.error && res.data) {
-        enr = { ...res.data, is_test: res.data.is_test ?? testTx, coupon_code: res.data.coupon_code ?? coupon.code };
+        enr = {
+          ...res.data,
+          is_test: res.data.is_test ?? testTx,
+          coupon_code: res.data.coupon_code ?? coupon.code,
+          mode: res.data.mode || chosenModeInfo.mode
+        };
       } else if (!testTx) {
         const { data: ex } = await db.from('enrollments').select('*').eq('coupon_id', coupon.id).maybeSingle();
         if (ex) enr = ex;
@@ -697,6 +741,18 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
       couponCode = TEST_COUPON_CODE;
     }
 
+    if (enr && !enr.courses && enr.course_id) {
+      try {
+        const { data: cRow } = await db.from('courses').select('title,duration').eq('id', enr.course_id).maybeSingle();
+        if (cRow) enr.courses = cRow;
+      } catch {}
+    }
+
+    const modeInfo = enr.mode
+      ? resolveModeAndTiming(enr.mode)
+      : await resolveUserChosenMode(enr.user_id, studentEmail);
+    const paidTrack = resolveEnrolledCourseTrack({ enrollment: enr });
+
     const pdfBuf = await buildReceiptPDF({
       receiptNo: enr.receipt_no || receiptId(enr.id),
       paidAt: enr.payment_orders?.paid_at || enr.enrolled_at,
@@ -704,8 +760,9 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
       studentId: enr.student_id || prof?.student_id || 'PGI-S26',
       email: studentEmail,
       phone: prof?.phone || '-',
-      course: enr.courses?.title || 'Winter Internship Technical Track',
+      course: paidTrack.title,
       duration: enr.courses?.duration || '30 Hours (10 Days)',
+      mode: modeInfo.mode,
       couponCode,
       amountPaise: enr.amount_paise ?? 99900,
       basePricePaise: BASE_PRICE_PAISE,
@@ -865,14 +922,17 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
       }
     }
 
+    const paidTrack = resolveEnrolledCourseTrack({ enrollment: e, appRecord: appRec });
+    const modeInfo = resolveModeAndTiming(e.mode || appRec?.mode || req.user.user_metadata?.mode);
+
     const buf = await buildOfferPDF({
       name: appRec?.full_name || prof?.full_name || req.user.user_metadata?.full_name || 'Candidate',
       address: appRec?.address || '',
       email: req.user.email,
       phone: appRec?.phone || prof?.phone || '',
-      domain: appRec?.domain_name || e.courses?.title || 'Full-Stack Web Development',
-      course: e.courses?.title || appRec?.domain_name || 'Winter Internship Program',
-      mode: appRec?.mode || 'Online',
+      domain: paidTrack.title,
+      course: paidTrack.title,
+      mode: modeInfo.mode,
       duration: '30 hours',
       enrollmentId: e.id,
       transactionRef: e.transaction_ref,

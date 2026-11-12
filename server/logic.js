@@ -1204,6 +1204,80 @@ const DOMAIN_ALIASES = new Map([
 ]);
 
 /**
+ * Normalizes student training mode ('Online' or 'Offline') and returns
+ * single-mode schedule timing strings (never combined Online+Offline).
+ */
+export function resolveModeAndTiming(rawMode) {
+  const isOffline = String(rawMode || '').trim().toLowerCase().includes('offline');
+  if (isOffline) {
+    return {
+      mode: 'Offline',
+      timing: '9 AM–6 PM',
+      timingFull: '9:00 AM – 6:00 PM IST',
+      receiptModeText: 'Mode: Offline | Timing: 9 AM–6 PM'
+    };
+  }
+  return {
+    mode: 'Online',
+    timing: '4–6 PM',
+    timingFull: '4:00 PM – 6:00 PM IST',
+    receiptModeText: 'Mode: Online | Timing: 4–6 PM'
+  };
+}
+
+/**
+ * Single source of truth for an enrolled student's track: once a payment/enrollment
+ * exists, the paid course title and category completely override apply-form choices.
+ */
+export function resolveEnrolledCourseTrack({ enrollment = null, appRecord = null } = {}) {
+  const paidTitle = String(
+    enrollment?.courses?.title || enrollment?.course_title || ''
+  ).trim();
+
+  if (enrollment && paidTitle) {
+    const canonical = resolveCanonicalDomain(paidTitle);
+    const trackObj = canonical ? SYLLABUS_TRACKS.find(t => t.title === canonical) : null;
+    const inferredType = trackObj?.domainType
+      || (/marketing|hr|human resource|finance|accounting|business|sales|operations|analysis/i.test(paidTitle)
+        ? 'Non-Technical'
+        : 'Technical');
+    return {
+      hasEnrollment: true,
+      title: paidTitle,
+      canonicalTitle: canonical || paidTitle,
+      domainType: inferredType,
+      track: trackObj || SYLLABUS_TRACKS[0]
+    };
+  }
+
+  const applyTitle = String(appRecord?.domain_name || '').trim() || (enrollment ? 'Winter Internship Track' : 'Not Assigned');
+  const canonical = resolveCanonicalDomain(applyTitle);
+  const trackObj = canonical ? SYLLABUS_TRACKS.find(t => t.title === canonical) : null;
+  return {
+    hasEnrollment: Boolean(enrollment),
+    title: applyTitle,
+    canonicalTitle: canonical || applyTitle,
+    domainType: trackObj?.domainType || appRecord?.domain_type || 'Technical',
+    track: trackObj || SYLLABUS_TRACKS[0]
+  };
+}
+
+/**
+ * Resolves assessment question bank category ('tech' or 'non-tech') from candidate application.
+ */
+export function resolveAssessmentCategory({ appRecord = null, user = null } = {}) {
+  const dt = String(appRecord?.domain_type || user?.user_metadata?.domain_type || '').trim().toLowerCase();
+  if (dt === 'non-technical' || dt === 'non-tech' || dt.includes('non-tech')) return 'non-tech';
+  if (dt === 'technical' || dt === 'tech') return 'tech';
+
+  const dom = String(appRecord?.domain_name || user?.user_metadata?.domain_name || '').trim();
+  const canonical = resolveCanonicalDomain(dom);
+  const trackObj = canonical ? SYLLABUS_TRACKS.find(t => t.title === canonical) : null;
+  if (trackObj?.domainType === 'Non-Technical') return 'non-tech';
+  return 'tech';
+}
+
+/**
  * Resolves a track or legacy course name into its exact canonical Winter 2026 domain title.
  */
 export function resolveCanonicalDomain(rawDomain) {
@@ -1213,6 +1287,36 @@ export function resolveCanonicalDomain(rawDomain) {
   if (aliasHit) return aliasHit;
   const exact = SYLLABUS_TRACKS.find(t => t.title.toLowerCase() === clean.toLowerCase() || t.id.toLowerCase() === clean.toLowerCase());
   return exact ? exact.title : null;
+}
+
+/**
+ * Strictly filters & sorts course rows to our official Tech Stack (7) and Non-Tech Stack (6)
+ * tracks defined in SYLLABUS_TRACKS, tagging each row with `domainType` ('Technical' | 'Non-Technical').
+ */
+export function filterAndSortOfficialCourses(rows = [], defaultPricePaise = BASE_PRICE_PAISE) {
+  const byTitle = new Map();
+  for (const row of rows || []) {
+    const rawTitle = String(row?.title || '').trim();
+    if (!rawTitle) continue;
+    const matched = SYLLABUS_TRACKS.find(t => t.title.toLowerCase() === rawTitle.toLowerCase());
+    if (!matched) continue;
+    const key = matched.title.toLowerCase();
+    if (!byTitle.has(key)) {
+      byTitle.set(key, {
+        ...row,
+        title: matched.title,
+        domainType: matched.domainType,
+        trackId: matched.id,
+        description: row.description || matched.overview,
+        duration: row.duration || '10 Days (30 Hours)',
+        skills: Array.isArray(row.skills) && row.skills.length ? row.skills : matched.toolsCovered,
+        base_price_paise: Number(row.base_price_paise) || defaultPricePaise
+      });
+    }
+  }
+  return SYLLABUS_TRACKS
+    .map(t => byTitle.get(t.title.toLowerCase()))
+    .filter(Boolean);
 }
 
 /**

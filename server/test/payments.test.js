@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { verifySignature, verifyWebhook } from '../razorpay.js';
-import { payablePaise } from '../logic.js';
+import { payablePaise, filterAndSortOfficialCourses, SYLLABUS_TRACKS } from '../logic.js';
 import { buildReceiptPDF, receiptId } from '../receipt.js';
 import { buildOfferPDF, offerId } from '../offer.js';
 import { buildEnrollmentReceiptEmailHtml, buildEnrollmentReceiptEmailText } from '../email.js';
@@ -214,4 +214,59 @@ test('1-page offer letter PDF builds cleanly matching official template fields',
   const raw = pdfBuffer.toString('latin1');
   const pageCount = (raw.match(/\/Type\s*\/Page\b(?!s)/g) || []).length;
   assert.equal(pageCount, 1, `Expected 1 page, got ${pageCount}`);
+});
+
+test('payment receipt PDF shows only the chosen Online or Offline mode and timing', async () => {
+  const mupdf = (await import('mupdf')).default;
+  for (const [mode, expectedText, forbiddenWord] of [
+    ['Online', 'Mode: Online | Timing: 4–6 PM', 'Offline'],
+    ['Offline', 'Mode: Offline | Timing: 9 AM–6 PM', 'Online']
+  ]) {
+    const pdfBuf = await buildReceiptPDF({
+      studentId: 'PGI-S26-MODE1',
+      receiptNo: 'REC-PGI-W26-MODE1',
+      name: 'Mode Tester',
+      email: 'mode@example.com',
+      phone: '9876543210',
+      course: 'Marketing',
+      duration: '30 Hours',
+      mode,
+      amountPaise: 99900,
+      transactionRef: 'pay_mode_123',
+      paidAt: '2026-11-12T10:00:00Z'
+    });
+    const doc = mupdf.Document.openDocument(pdfBuf, 'application/pdf');
+    const txt = doc.loadPage(0).toStructuredText('preserve-whitespace').asText().replace(/\s+/g, ' ');
+    assert.ok(txt.includes(expectedText), `Expected "${expectedText}" in receipt text: ${txt}`);
+    assert.equal(txt.includes(forbiddenWord), false, `Forbidden mode "${forbiddenWord}" leaked in receipt`);
+    assert.ok(txt.includes('Marketing'));
+  }
+});
+
+test('filterAndSortOfficialCourses exposes only official 7 Technical + 6 Non-Technical tracks in canonical order', () => {
+  const mixedRows = [
+    { id: 'old-1', title: 'Web Development & Cloud Deployment', active: true },
+    { id: 'old-2', title: 'Business Analysis & Tech Communication', active: true },
+    { id: 'old-3', title: 'Digital Operations & Agile Management', active: true },
+    { id: 'old-4', title: 'Mobile App Development', active: true },
+    { id: 'old-5', title: 'Web Development', active: true },
+    ...SYLLABUS_TRACKS.slice().reverse().map((t, idx) => ({
+      id: `off-${idx}`,
+      title: t.title,
+      active: true,
+      base_price_paise: 999900
+    }))
+  ];
+
+  const out = filterAndSortOfficialCourses(mixedRows);
+  assert.equal(out.length, 13);
+  assert.deepEqual(
+    out.map(c => c.title),
+    SYLLABUS_TRACKS.map(t => t.title)
+  );
+  const techCount = out.filter(c => c.domainType === 'Technical').length;
+  const nonTechCount = out.filter(c => c.domainType === 'Non-Technical').length;
+  assert.equal(techCount, 7);
+  assert.equal(nonTechCount, 6);
+  assert.equal(out.some(c => /Cloud Deployment|Business Analysis|Digital Operations|Mobile App Development/i.test(c.title)), false);
 });

@@ -9,7 +9,7 @@ import { createClient } from '@supabase/supabase-js';
 import { registerPayments } from './payments.js';
 import { registerStudentRoutes } from './student.js';
 import { batchTools } from './batches.js';
-import { tierFor, winterTierFor, winterPayablePaise, payablePaise, scorePercent, shuffle, pickQuestions, makeCouponCode, couponState, validateAnswer, BASE_PRICE_PAISE, WINTER_PRICE_PAISE, VIOLATION_TYPES, violationDecision, MAX_WARNINGS, STATUS_TEXT, ADVISORY_TYPES, MAX_SNAPSHOTS, ADVISORY_GAP_MS, cleanSnapshot, calculateAssessmentScore, canRequestExtension, parseDobCredentials, isTestCoupon, isTestCouponEnabled, isTestCouponExplicitlyDisabled, TEST_COUPON_CODE, sharedSupportTickets, assessAssessmentDevice, normalizeClientDeviceSignals, sharedDevicePolicyState, resolvePublicBaseUrl } from './logic.js';
+import { tierFor, winterTierFor, winterPayablePaise, payablePaise, scorePercent, shuffle, pickQuestions, makeCouponCode, couponState, validateAnswer, BASE_PRICE_PAISE, WINTER_PRICE_PAISE, VIOLATION_TYPES, violationDecision, MAX_WARNINGS, STATUS_TEXT, ADVISORY_TYPES, MAX_SNAPSHOTS, ADVISORY_GAP_MS, cleanSnapshot, calculateAssessmentScore, canRequestExtension, parseDobCredentials, isTestCoupon, isTestCouponEnabled, isTestCouponExplicitlyDisabled, TEST_COUPON_CODE, sharedSupportTickets, assessAssessmentDevice, normalizeClientDeviceSignals, sharedDevicePolicyState, resolvePublicBaseUrl, resolveAssessmentCategory, resolveModeAndTiming, filterAndSortOfficialCourses } from './logic.js';
 import { validateCouponCode } from './test-coupon.js';
 import { buildReportPDF, buildReportPNG, reportId, fmtDate } from './report.js';
 import { sendApplicationConfirmation, sendCouponEmail, sendContactInquiryEmail, sendAssessmentLinkEmail } from './email.js';
@@ -265,6 +265,14 @@ async function ownAttempt(req) { // ownership enforced server-side
 }
 const isSchemaErr = err => /column|does not exist|schema cache|PGRST204/i.test(err?.message || '');
 
+const __idxDir = path.dirname(fileURLToPath(import.meta.url));
+let NONTECH_QUESTIONS = [];
+try {
+  NONTECH_QUESTIONS = JSON.parse(fs.readFileSync(path.join(__idxDir, 'data', 'nontech_questions.json'), 'utf8'));
+} catch {}
+const NONTECH_BY_ID = new Map(NONTECH_QUESTIONS.map(q => [q.id, q]));
+const NONTECH_QUESTION_IDS = new Set(NONTECH_QUESTIONS.map(q => q.id));
+
 async function selectQuestionsSafe(colsWithMarks, colsBase, filterFn) {
   let { data, error } = await filterFn(db.from('questions').select(colsWithMarks));
   if (error && isSchemaErr(error)) {
@@ -274,14 +282,45 @@ async function selectQuestionsSafe(colsWithMarks, colsBase, filterFn) {
   return data || [];
 }
 
+async function selectQuestionsForCategory(category = 'tech') {
+  const targetCat = category === 'non-tech' ? 'non-tech' : 'tech';
+  try {
+    const { data, error } = await db
+      .from('questions')
+      .select('id,text,options,question_set,marks,category')
+      .eq('active', true)
+      .eq('category', targetCat);
+    if (!error && Array.isArray(data) && data.length) {
+      return data;
+    }
+    if (error && !isSchemaErr(error)) throw error;
+  } catch (e) {
+    if (!isSchemaErr(e)) throw e;
+  }
+
+  // Fallback when questions.category column has not been added yet
+  const allRows = await selectQuestionsSafe('id,text,options,question_set,marks', 'id,text,options,question_set', q => q.eq('active', true));
+  if (targetCat === 'non-tech') {
+    const dbNonTech = allRows.filter(q => NONTECH_QUESTION_IDS.has(q.id));
+    if (dbNonTech.length >= 25) return dbNonTech;
+    const merged = new Map(NONTECH_QUESTIONS.map(q => [q.id, q]));
+    for (const q of dbNonTech) merged.set(q.id, q);
+    return [...merged.values()];
+  }
+  return allRows.filter(q => !NONTECH_QUESTION_IDS.has(q.id));
+}
+
 async function view(a) { // questions WITHOUT correct answers, in the stored shuffled order
-  const [qs, { data: rs }, { count: vc }, s] = await Promise.all([
+  const [qsDb, { data: rs }, { count: vc }, s] = await Promise.all([
     selectQuestionsSafe('id,text,options,marks,question_set', 'id,text,options,question_set', q => q.in('id', a.question_order.map(x => x.q))),
     db.from('responses').select('question_id,selected_option_id').eq('attempt_id', a.id),
     db.from('proctoring_violations').select('id', { count: 'exact', head: true }).eq('attempt_id', a.id).eq('counted', true),
     settings().catch(() => null)
   ]);
-  const byId = Object.fromEntries(qs.map(q => [q.id, q]));
+  const byId = Object.fromEntries(qsDb.map(q => [q.id, q]));
+  for (const o of a.question_order || []) {
+    if (!byId[o.q] && NONTECH_BY_ID.has(o.q)) byId[o.q] = NONTECH_BY_ID.get(o.q);
+  }
   const marksPerQ = Number(s?.marks_per_question) || 5;
   return {
     attemptId: a.id,
@@ -359,7 +398,7 @@ app.get('/api/program', wrap(async (_req, res) => {
   let courses = [];
   try {
     const { data } = await db.from('courses').select('id,title,description,duration,skills,benefits').eq('active', true);
-    if (data && data.length) courses = data;
+    if (data && data.length) courses = filterAndSortOfficialCourses(data, BASE_PRICE_PAISE);
   } catch {}
   res.json({
     batch: b ? { id: b.id, name: b.name, slug: b.slug, startsOn: b.starts_on, endsOn: b.ends_on, description: b.description } : null,
@@ -541,7 +580,9 @@ app.post('/api/applications', wrap(async (req, res) => {
         full_name: fullName,
         phone,
         dob: dobCreds.dobIso,
-        application_id: appId
+        application_id: appId,
+        mode,
+        domain_type: domainType
       }
     });
     if (!authErr && created?.user) {
@@ -558,7 +599,7 @@ app.post('/api/applications', wrap(async (req, res) => {
             await db.auth.admin.updateUserById(existing.id, {
               password: dobCreds.password,
               email_confirm: true,
-              user_metadata: { ...(existing.user_metadata || {}), full_name: fullName, phone, dob: dobCreds.dobIso, application_id: appId }
+              user_metadata: { ...(existing.user_metadata || {}), full_name: fullName, phone, dob: dobCreds.dobIso, application_id: appId, mode, domain_type: domainType }
             }).catch(() => {});
           }
         }
@@ -575,6 +616,7 @@ app.post('/api/applications', wrap(async (req, res) => {
         full_name: fullName,
         phone,
         phone_norm: phoneNorm,
+        mode: resolveModeAndTiming(mode).mode,
         role: 'student'
       }, { onConflict: 'id' });
       if (pErr && isSchemaErr(pErr)) {
@@ -713,8 +755,11 @@ app.post('/api/attempts/start', auth, wrap(async (req, res) => {
     throw fail(409, `You have reached the maximum attempt limit (${attemptLimit}) for this assessment. Next opportunity opens in ${dateStr}.`);
   }
   const nx = nextEligible(existing); if (nx && nx > new Date()) throw fail(409, `You did not qualify. You can retry only after ${nx.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}.`); // retry after 6 months
+  const appId = String(req.body?.applicationId || '').trim();
+  const appCtx = await resolveApplicationContext(req.user, appId || null);
+  const category = resolveAssessmentCategory({ appRecord: appCtx?.appRow, user: req.user });
   const questionCount = Number(s?.question_count) || 25;
-  const pool = await selectQuestionsSafe('id,text,options,question_set,marks', 'id,text,options,question_set', q => q.eq('active', true));
+  const pool = await selectQuestionsForCategory(category);
   if (pool.length < questionCount) throw fail(500, 'not enough questions configured');
   const seen = new Set(existing.flatMap(a => (a.question_order || []).map(o => o.q)));
   const order = pickQuestions(pool, questionCount, seen).map(q => ({ q: q.id, opts: shuffle(q.options).map(o => o.id) }));
@@ -725,7 +770,6 @@ app.post('/api/attempts/start', auth, wrap(async (req, res) => {
   let flag = null; // matching device profile on the same network, or several accounts sharing one network
   if (fp && ip && (await sig('fp', fp, q => q.eq('ip', ip))).length) flag = 'same device profile and network as another account';
   else if (ip && (await sig('ip', ip)).length >= 2) flag = 'three or more accounts on the same network';
-  const appId = String(req.body?.applicationId || '').trim();
   const durationSec = Number(s?.duration_seconds) || 1200;
   const baseAttemptRow = {
     user_id: req.user.id,
@@ -850,9 +894,15 @@ async function finalize(a, status) {
     : (totalMarks / qLen);
   const negMarking = Number(s?.negative_marking) || 0;
 
+  const qsMerged = [...(qs || [])];
+  const qsMap = new Set(qsMerged.map(q => q.id));
+  for (const o of a.question_order || []) {
+    if (!qsMap.has(o.q) && NONTECH_BY_ID.has(o.q)) qsMerged.push(NONTECH_BY_ID.get(o.q));
+  }
+
   const scoreRes = calculateAssessmentScore({
     responses: rs || [],
-    questions: qs || [],
+    questions: qsMerged,
     marksPerQuestion: marksPerQ,
     negativeMarking: negMarking,
     totalMarks,

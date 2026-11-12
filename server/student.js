@@ -3,7 +3,17 @@ import { createClient } from '@supabase/supabase-js';
 import { sendPasswordResetEmail } from './email.js';
 import { buildProjectReportPDF } from './project_report.js';
 import { buildCertificatePDF } from './certificate.js';
-import { SYLLABUS_TRACKS, normalizeLoginPassword, parseDobCredentials, sharedSupportTickets, loadRecordedVideos, resolveCanonicalDomain, matchesStudentDomain } from './logic.js';
+import {
+  SYLLABUS_TRACKS,
+  normalizeLoginPassword,
+  parseDobCredentials,
+  sharedSupportTickets,
+  loadRecordedVideos,
+  resolveCanonicalDomain,
+  matchesStudentDomain,
+  resolveModeAndTiming,
+  resolveEnrolledCourseTrack
+} from './logic.js';
 
 // In-memory fallback stores for offline testing and development
 const localPasswordResets = new Map();
@@ -660,6 +670,11 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
       appRecord = aData;
       attempt = attData;
 
+      if (enrollment && !enrollment.courses && enrollment.course_id) {
+        const { data: cData } = await db.from('courses').select('*').eq('id', enrollment.course_id).maybeSingle();
+        if (cData) enrollment.courses = cData;
+      }
+
       const batchId = appRecord?.assigned_batch_id || enrollment?.batch_id;
       if (batchId) {
         const { data: bData } = await db.from('batches').select('*').eq('id', batchId).maybeSingle();
@@ -675,8 +690,24 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
       }
     } catch {}
 
-    const studentId = enrollment?.student_id || profile?.student_id || (appRecord?.application_id ? appRecord.application_id.replace('PGI-W26-', 'PGI-S26-') : '—');
-    const mode = appRecord?.mode || 'Online';
+    let localApp = null;
+    if (!appRecord && localApplications && req.user?.email) {
+      const emailLow = String(req.user.email).toLowerCase();
+      for (const a of localApplications.values()) {
+        if (String(a.email || '').toLowerCase() === emailLow) {
+          localApp = a;
+          break;
+        }
+      }
+    }
+
+    const effectiveApp = appRecord || localApp;
+    const studentId = enrollment?.student_id || profile?.student_id || (effectiveApp?.application_id ? effectiveApp.application_id.replace('PGI-W26-', 'PGI-S26-') : '—');
+    const modeInfo = resolveModeAndTiming(
+      enrollment?.mode || effectiveApp?.mode || profile?.mode || req.user?.user_metadata?.mode || 'Online'
+    );
+    const mode = modeInfo.mode;
+    const paidTrack = resolveEnrolledCourseTrack({ enrollment, appRecord: effectiveApp });
 
     let attRecords = [];
     if (studentId && studentId !== '—') {
@@ -699,8 +730,8 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
     const attendancePct = totalMarked ? Math.round((presentDays / totalMarked) * 100) : null;
 
     return {
-      u, profile, enrollment, appRecord, batch, assignedMentor, attempt, cert,
-      studentId, mode, attRecords, presentDays, absentDays, completedHours, attendancePct
+      u, profile, enrollment, appRecord: effectiveApp, batch, assignedMentor, attempt, cert,
+      studentId, mode, modeInfo, paidTrack, attRecords, presentDays, absentDays, completedHours, attendancePct
     };
   }
 
@@ -711,14 +742,14 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
     const ctx = await loadStudentContext(req);
     const {
       u, profile, enrollment, appRecord, batch, assignedMentor, attempt, cert,
-      studentId, mode, attRecords, presentDays, absentDays, completedHours, attendancePct
+      studentId, mode, modeInfo, paidTrack, presentDays, absentDays, attRecords, completedHours, attendancePct
     } = ctx;
 
-    const course = enrollment?.courses || {
-      title: appRecord?.domain_name || 'Not Assigned',
-      duration: '30 Hours',
-      domain_type: appRecord?.domain_type || 'Technical',
-      access_url: null
+    const course = {
+      title: paidTrack.title,
+      duration: enrollment?.courses?.duration || '30 Hours',
+      domain_type: paidTrack.domainType,
+      access_url: enrollment?.courses?.access_url || null
     };
 
     const paidPaise = enrollment ? Number(enrollment.amount_paise ?? 99900) : null;
@@ -740,9 +771,6 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
         ? 'Submitted'
         : (capstoneTask?.status === 'draft' ? 'Draft Saved' : 'Pending'));
 
-    const defaultTiming = batch?.timings
-      || (mode === 'Offline' ? '9:00 AM – 6:00 PM IST' : '4:00 PM – 6:00 PM IST');
-
     res.json({
       student: {
         id: u,
@@ -754,11 +782,13 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
         college: appRecord?.college || '',
         department: appRecord?.department || '',
         passedOutYear: appRecord?.passed_out_year || '',
-        domainType: appRecord?.domain_type || 'Technical',
-        domainName: course.title,
+        domainType: paidTrack.domainType,
+        domainName: paidTrack.title,
         mode,
         internshipPeriod: appRecord?.internship_period || '',
-        timing: defaultTiming,
+        timing: modeInfo.timing,
+        timingFull: modeInfo.timingFull,
+        modeDisplay: modeInfo.receiptModeText,
         batchName: batch?.name || 'Winter Cohort 2026',
         batchDates: (batch?.starts_on && batch?.ends_on) ? `${batch.starts_on} to ${batch.ends_on}` : null,
         courseAccessUrl: course.access_url || null,
@@ -824,14 +854,12 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
   // 7. SYLLABUS MODULE (Strictly Enrolled Student's Own Track Only)
   // ===================================================================
   app.get('/api/student/syllabus', auth, portalAuth, wrap(async (req, res) => {
-    const { enrollment, appRecord } = await loadStudentContext(req);
-    const enrolledDomain = appRecord?.domain_name || enrollment?.courses?.title || 'Web Development & Full Stack Development';
-    const canonicalDomain = resolveCanonicalDomain(enrolledDomain);
-    const myTrack = SYLLABUS_TRACKS.find(t => t.title === canonicalDomain) || SYLLABUS_TRACKS[0];
+    const { paidTrack } = await loadStudentContext(req);
+    const myTrack = paidTrack.track || SYLLABUS_TRACKS[0];
 
     res.json({
       enrolledTrackId: myTrack.id,
-      enrolledDomain: canonicalDomain || enrolledDomain,
+      enrolledDomain: paidTrack.title || myTrack.title,
       tracks: [myTrack]
     });
   }));
@@ -936,7 +964,7 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
       const derivedStatus = s?.status || (s ? (s.isDraft ? 'draft' : 'submitted') : 'pending');
       return {
         ...t,
-        track: ctx?.enrollment?.courses?.title || ctx?.appRecord?.domain_name || 'Cohort Track',
+        track: ctx?.paidTrack?.title || ctx?.enrollment?.courses?.title || ctx?.appRecord?.domain_name || 'Cohort Track',
         status: derivedStatus,
         isDraft: derivedStatus === 'draft',
         submission_url: s?.submissionUrl || null,
@@ -1028,7 +1056,7 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
         student_id: safeStudentId,
         user_id: req.user.id,
         title: task.title,
-        track: ctx.appRecord?.domain_name || ctx.appRecord?.domain_type || 'Technical',
+        track: ctx.paidTrack?.title || ctx.paidTrack?.domainType || 'Technical',
         description: task.description,
         due_date: dueDateIso,
         submission_url: cleanRepo || null,
@@ -1065,8 +1093,8 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
   // 9. RECORDED VIDEOS & RESOURCES MODULE (Real Resources, No Fake Watch History)
   // ===================================================================
   app.get('/api/student/materials', auth, portalAuth, wrap(async (req, res) => {
-    const { enrollment, appRecord, mode } = await loadStudentContext(req);
-    const rawDomain = String(appRecord?.domain_name || enrollment?.courses?.title || '').trim();
+    const { enrollment, paidTrack, mode } = await loadStudentContext(req);
+    const rawDomain = String(paidTrack?.title || '').trim();
     const chosenDomain = resolveCanonicalDomain(rawDomain) || rawDomain;
     const studentModeLow = String(mode || 'Online').toLowerCase();
 
@@ -1122,7 +1150,7 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
   // 10. MENTORS MODULE (Real DB Mentors Table Only)
   // ===================================================================
   app.get('/api/student/mentors', auth, portalAuth, wrap(async (req, res) => {
-    const { assignedMentor, batch, appRecord, mode } = await loadStudentContext(req);
+    const { assignedMentor, batch, paidTrack, mode, modeInfo } = await loadStudentContext(req);
     let mentorsList = [];
     try {
       const { data } = await db
@@ -1138,8 +1166,9 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
       assignedMentor: assignedMentor || null,
       batchName: batch?.name || 'Winter Cohort 2026',
       mode,
-      timings: batch?.timings || (mode === 'Offline' ? '9:00 AM – 6:00 PM IST' : '4:00 PM – 6:00 PM IST'),
-      track: appRecord?.domain_name || null,
+      timings: modeInfo.timing,
+      modeDisplay: modeInfo.receiptModeText,
+      track: paidTrack.title || null,
       mentors: mentorsList
     });
   }));
@@ -1148,8 +1177,8 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
   // 11. OFFICIAL COMPLIMENTARY 1-PAGE PROJECT REPORT PDF
   // ===================================================================
   app.get('/api/student/project-report.pdf', auth, portalAuth, wrap(async (req, res) => {
-    const { profile, enrollment, appRecord, assignedMentor, studentId, mode } = await loadStudentContext(req);
-    const chosenDomain = enrollment?.courses?.title || appRecord?.domain_name || 'Winter Internship Program';
+    const { profile, paidTrack, appRecord, assignedMentor, studentId, mode } = await loadStudentContext(req);
+    const chosenDomain = paidTrack.title || 'Winter Internship Program';
     const pdfBuf = await buildProjectReportPDF({
       name: profile?.full_name || appRecord?.full_name || req.user.user_metadata?.full_name || 'Student',
       studentId,
@@ -1157,7 +1186,7 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
       department: appRecord?.department || null,
       courseTitle: chosenDomain,
       domainName: chosenDomain,
-      domainType: appRecord?.domain_type || null,
+      domainType: paidTrack.domainType || null,
       mode,
       mentorName: assignedMentor?.name || 'Plant Green Inertia Academic Team',
       date: new Date()
@@ -1175,13 +1204,14 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
   // ===================================================================
   app.get('/api/student/certificates', auth, portalAuth, wrap(async (req, res) => {
     const {
-      profile, enrollment, appRecord, batch, studentId, cert, attRecords, completedHours, attendancePct, presentDays
+      profile, enrollment, paidTrack, appRecord, batch, studentId, cert, attRecords, completedHours, attendancePct, presentDays
     } = await loadStudentContext(req);
     const eligible = Boolean(cert || (completedHours >= 30 && (attendancePct ?? 0) >= 75));
     const studentName = profile?.full_name || appRecord?.full_name || req.user.user_metadata?.full_name || 'Student';
     const fmtD = v => v ? new Date(v).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : null;
     const startDate = fmtD(cert?.start_date || batch?.starts_on || attRecords?.[0]?.date || enrollment?.enrolled_at || cert?.issued_at);
     const endDate = fmtD(cert?.end_date || batch?.ends_on || attRecords?.[attRecords.length - 1]?.date || cert?.issued_at);
+    const resolvedCertTitle = (paidTrack?.hasEnrollment ? paidTrack.title : null) || cert?.domain || paidTrack?.title || 'Winter Internship & Training Program';
     res.json({
       eligible,
       issued: Boolean(cert),
@@ -1195,7 +1225,7 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
       endDate,
       verificationUrl: cert?.verification_url || null,
       downloadUrl: cert?.certificate_id ? '/api/student/certificates/download.pdf' : null,
-      title: cert?.domain || enrollment?.courses?.title || appRecord?.domain_name || 'Winter Internship & Training Program',
+      title: resolvedCertTitle,
       batchName: batch?.name || 'Winter Cohort 2026',
       internshipPeriod: appRecord?.internship_period || null,
       studentName,
@@ -1204,7 +1234,7 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
   }));
 
   app.get('/api/student/certificates/download.pdf', auth, portalAuth, wrap(async (req, res) => {
-    const { cert, batch, enrollment, attRecords, studentId, attendancePct } = await loadStudentContext(req);
+    const { cert, batch, enrollment, paidTrack, attRecords, studentId, attendancePct } = await loadStudentContext(req);
     if (!cert || !cert.certificate_id) {
       throw fail(404, 'Certificate has not been issued yet.');
     }
@@ -1216,7 +1246,7 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
       certificateNumber: cert.certificate_id,
       studentId: cert.student_id || studentId,
       studentName: cert.student_name || 'Student',
-      domain: cert.domain || 'Winter Internship Program',
+      domain: (paidTrack?.hasEnrollment ? paidTrack.title : null) || cert.domain || 'Winter Internship Program',
       duration: cert.duration || '30 Hours',
       attendancePercentage: cert.attendance_percentage ?? attendancePct ?? 0,
       startDate,

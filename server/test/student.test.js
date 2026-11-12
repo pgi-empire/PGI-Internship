@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
-import { registerStudentRoutes } from '../student.js';
+import { registerStudentRoutes, signPortalSession } from '../student.js';
+import { pickQuestions, shuffle, resolveAssessmentCategory, resolveEnrolledCourseTrack, resolveModeAndTiming } from '../logic.js';
 import { buildProjectReportPDF } from '../project_report.js';
 import { buildPasswordResetEmailHtml, buildPasswordResetEmailText } from '../email.js';
 
@@ -68,7 +71,7 @@ test('1-page project report PDF generation', async () => {
     mode: 'Online (4:00 PM – 6:00 PM)',
     duration: '30 Hours',
     title: 'Cloud-Native E-Commerce & Secure Razorpay Payment Gateway Pipeline',
-    mentorName: 'Dr. K. Ravindran, Lead Academic Architect',
+    mentorName: 'DHAKSHANA MOORTHY, Mentor',
     abstract: 'Engineered an end-to-end full-stack web application featuring reactive user interfaces, cryptographic payment verification via Razorpay HMAC-SHA256 signatures, automated PDF receipt dispatch, and production deployment on Render.',
     technologies: ['HTML5', 'CSS3 Flexbox/Grid', 'JavaScript ES6+', 'Node.js Express', 'PostgreSQL RLS', 'Razorpay API', 'Render Cloud'],
     methodologies: ['REST API Microservices Architecture', 'Idempotent Webhook Processing', 'Row-Level Security Sandboxing', 'Lighthouse Accessibility Audit']
@@ -300,4 +303,133 @@ test('student portal login rejects assessment email & DOB and only unlocks paid 
     if (prevAnon === undefined) delete process.env.SUPABASE_ANON_KEY; else process.env.SUPABASE_ANON_KEY = prevAnon;
     if (prevEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = prevEnv;
   }
+});
+
+test('dashboard, syllabus, certificates & mode use paid enrollment track and single chosen mode as single source of truth', async () => {
+  const paidUser = {
+    id: 'stu-mismatch',
+    email: 'mismatch@example.com',
+    user_metadata: { full_name: 'Karthik M', dob: '2002-06-15', student_id: 'PGI-S26-4401', mode: 'Offline' }
+  };
+  const tables = {
+    profiles: [{ id: 'stu-mismatch', full_name: 'Karthik M', phone: '9888888888', student_id: 'PGI-S26-4401', mode: 'Offline' }],
+    enrollments: [{
+      id: 'enr-mkt',
+      user_id: 'stu-mismatch',
+      batch_id: 'b-w26',
+      course_id: 'c-mkt',
+      student_id: 'PGI-S26-4401',
+      status: 'active',
+      mode: 'Offline',
+      amount_paise: 99900,
+      enrolled_at: '2026-11-10T09:00:00Z',
+      courses: { id: 'c-mkt', title: 'Marketing', duration: '10 Days (30 Hours)' }
+    }],
+    internship_applications: [{
+      email: 'mismatch@example.com',
+      application_id: 'PGI-W26-4401',
+      domain_type: 'Technical',
+      domain_name: 'Web Development',
+      mode: 'Offline'
+    }],
+    assessment_attempts: [],
+    batches: [{ id: 'b-w26', name: 'Winter Internship 2026', timings: 'Online: 4-6 PM | Offline: 9 AM-6 PM', status: 'active' }],
+    student_attendance: [],
+    student_assignments: [],
+    certificates: [],
+    mentors: []
+  };
+
+  const makeQ = table => {
+    const filters = [];
+    const exec = async () => ({ data: (tables[table] || []).filter(r => filters.every(fn => fn(r))), error: null });
+    const q = {
+      select() { return q; },
+      eq(c, v) { filters.push(r => r[c] === v); return q; },
+      neq(c, v) { filters.push(r => r[c] !== v); return q; },
+      ilike(c, v) { filters.push(r => String(r[c] || '').toLowerCase() === String(v || '').toLowerCase()); return q; },
+      order() { return q; },
+      limit() { return q; },
+      maybeSingle: async () => ({ data: (await exec()).data[0] || null, error: null }),
+      single: async () => ({ data: (await exec()).data[0] || null, error: null }),
+      then: (res, rej) => exec().then(res, rej)
+    };
+    return q;
+  };
+
+  const app = express();
+  app.use(express.json());
+  const fail = (status, message) => Object.assign(new Error(message), { status });
+  const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+  const auth = (req, _res, next) => { req.user = paidUser; next(); };
+  registerStudentRoutes(app, { db: { from: makeQ, auth: { admin: {} } }, auth, wrap, fail, localApplications: new Map(), onAuth: () => {} });
+
+  const srv = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const hdrs = { 'X-Portal-Session': signPortalSession('stu-mismatch', 'PGI-S26-4401') };
+
+  try {
+    const dash = await (await fetch(`${base}/api/student/dashboard`, { headers: hdrs })).json();
+    assert.equal(dash.student.domainName, 'Marketing');
+    assert.equal(dash.student.domainType, 'Non-Technical');
+    assert.equal(dash.student.mode, 'Offline');
+    assert.equal(dash.student.timing, '9 AM–6 PM');
+    assert.equal(dash.student.modeDisplay, 'Mode: Offline | Timing: 9 AM–6 PM');
+    assert.equal(dash.student.modeDisplay.includes('Online'), false);
+
+    const syl = await (await fetch(`${base}/api/student/syllabus`, { headers: hdrs })).json();
+    assert.equal(syl.enrolledDomain, 'Marketing');
+    assert.equal(syl.tracks[0].title, 'Marketing');
+
+    const men = await (await fetch(`${base}/api/student/mentors`, { headers: hdrs })).json();
+    assert.equal(men.track, 'Marketing');
+    assert.equal(men.mode, 'Offline');
+    assert.equal(men.timings, '9 AM–6 PM');
+    assert.equal(men.modeDisplay, 'Mode: Offline | Timing: 9 AM–6 PM');
+
+    const cert = await (await fetch(`${base}/api/student/certificates`, { headers: hdrs })).json();
+    assert.equal(cert.title, 'Marketing');
+
+    const mupdf = (await import('mupdf')).default;
+    const repBuf = Buffer.from(await (await fetch(`${base}/api/student/project-report.pdf`, { headers: hdrs })).arrayBuffer());
+    const repTxt = mupdf.Document.openDocument(repBuf, 'application/pdf').loadPage(0).toStructuredText('preserve-whitespace').asText();
+    assert.ok(repTxt.includes('Marketing'));
+    assert.equal(repTxt.includes('Web Development'), false);
+  } finally {
+    await new Promise(resolve => srv.close(resolve));
+  }
+});
+
+test('non-tech 25-MCQ question bank structure, category routing, and shuffling reuse', () => {
+  const bankPath = path.resolve(process.cwd(), 'data', 'nontech_questions.json');
+  const bank = JSON.parse(fs.readFileSync(bankPath, 'utf8'));
+
+  assert.equal(bank.length, 25);
+  const ids = new Set();
+  for (const q of bank) {
+    assert.equal(q.category, 'non-tech');
+    assert.equal(q.active, true);
+    assert.equal(q.options.length, 4);
+    assert.ok(['a', 'b', 'c', 'd'].includes(q.correct_option_id));
+    assert.ok(q.options.some(o => o.id === q.correct_option_id));
+    assert.ok(!ids.has(q.id));
+    ids.add(q.id);
+  }
+
+  assert.equal(resolveAssessmentCategory({ appRecord: { domain_type: 'Non-Technical', domain_name: 'Marketing' } }), 'non-tech');
+  assert.equal(resolveAssessmentCategory({ appRecord: { domain_type: 'Technical', domain_name: 'Web Development' } }), 'tech');
+
+  const picked = pickQuestions(bank, 25, new Set());
+  assert.equal(picked.length, 25);
+  assert.equal(new Set(picked.map(q => q.id)).size, 25);
+  const shuffledOpts = shuffle(picked[0].options);
+  assert.equal(shuffledOpts.length, 4);
+  assert.deepEqual(shuffledOpts.map(o => o.id).sort(), ['a', 'b', 'c', 'd']);
+
+  assert.equal(resolveModeAndTiming('Online').receiptModeText, 'Mode: Online | Timing: 4–6 PM');
+  assert.equal(resolveModeAndTiming('Offline').receiptModeText, 'Mode: Offline | Timing: 9 AM–6 PM');
+  assert.equal(resolveEnrolledCourseTrack({
+    enrollment: { courses: { title: 'Marketing' } },
+    appRecord: { domain_type: 'Technical', domain_name: 'Web Development' }
+  }).title, 'Marketing');
 });

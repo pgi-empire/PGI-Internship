@@ -2,6 +2,7 @@ import PDFDocument from 'pdfkit';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fmtDate } from './report.js';
+import { resolveModeAndTiming } from './logic.js';
 
 const D = path.dirname(fileURLToPath(import.meta.url));
 const A = f => path.join(D, 'assets', f);
@@ -109,13 +110,15 @@ export function buildReceiptPDF(data) {
 
     doc.y = cRowY1 + 18;
     const cRowY2 = doc.y;
+    const modeInfo = resolveModeAndTiming(data.mode);
     doc.font('B').fontSize(9.5).fillColor('#536B82').text('Specialization:', LEFT, cRowY2);
-    doc.font('B').fontSize(9.5).fillColor('#101D35').text(data.course || 'Technical Track', LEFT + 110, cRowY2);
+    doc.font('B').fontSize(9.5).fillColor('#101D35').text(data.course || 'Technical Track', LEFT + 110, cRowY2, { width: 175 });
 
-    doc.font('B').fontSize(9.5).fillColor('#536B82').text('Mode:', LEFT + 320, cRowY2);
-    doc.font('R').fontSize(9.5).fillColor('#101D35').text(data.mode || 'Online / Offline', LEFT + 380, cRowY2);
+    const specBottomY = doc.y;
+    doc.font('B').fontSize(9.5).fillColor('#536B82').text('Mode:', LEFT + 295, cRowY2, { continued: true });
+    doc.font('R').fontSize(9.5).fillColor('#101D35').text(` ${modeInfo.mode} | Timing: ${modeInfo.timing}`, { width: W - 335, continued: false });
 
-    doc.y = cRowY2 + 24;
+    doc.y = Math.max(cRowY2 + 24, specBottomY + 10);
 
     // Payment & Fee Breakdown Table
     doc.font('B').fontSize(11).fillColor('#101D35').text('PAYMENT BREAKDOWN', LEFT, doc.y);

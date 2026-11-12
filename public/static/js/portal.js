@@ -1849,9 +1849,16 @@
         return;
       }
 
-      courses.forEach(k => {
+      const techStack = courses.filter(k => String(k.domainType || '').toLowerCase() !== 'non-technical');
+      const nonTechStack = courses.filter(k => String(k.domainType || '').toLowerCase() === 'non-technical');
+
+      const buildCourseCard = k => {
         const card = document.createElement('div');
         card.className = 'course-card';
+
+        const stackLabel = String(k.domainType || '').toLowerCase() === 'non-technical'
+          ? 'Non-Technical Stack'
+          : 'Technical Stack';
 
         const voucherLine = c?.code
           ? `<div style="font-size:0.84rem;color:var(--text-muted);margin-top:4px;">With voucher <code>${escHtml(c.code)}</code>: <strong style="color:var(--plant-green);">${inr(c.payablePaise)}</strong></div>`
@@ -1859,7 +1866,7 @@
 
         card.innerHTML = `
           <div>
-            <span class="step-chip">${escHtml(k.duration || '30 Hours')}</span>
+            <span class="step-chip">${escHtml(stackLabel)} · ${escHtml(k.duration || '30 Hours')}</span>
             <h2>${escHtml(k.title)}</h2>
             <p style="color:var(--text-muted);font-size:0.9rem;margin-bottom:12px;">${escHtml(k.description || '')}</p>
             ${k.skills?.length ? `<p style="font-size:0.85rem;color:var(--navy);margin-bottom:8px;"><strong>Curriculum:</strong> ${escHtml(k.skills.join(', '))}</p>` : ''}
@@ -1878,8 +1885,30 @@
         enrollBtn.onclick = () => openCheckoutModal(k);
 
         card.appendChild(enrollBtn);
-        list.appendChild(card);
-      });
+        return card;
+      };
+
+      const appendStackSection = (label, items) => {
+        if (!items.length) return;
+        const wrap = document.createElement('div');
+        const heading = document.createElement('h3');
+        heading.style.cssText = 'font-family:var(--font-display);font-size:1.1rem;color:var(--navy);margin:0 0 14px;';
+        heading.textContent = `${label} (${items.length} Tracks)`;
+        const grid = document.createElement('div');
+        grid.className = 'courses-grid';
+        items.forEach(k => grid.appendChild(buildCourseCard(k)));
+        wrap.appendChild(heading);
+        wrap.appendChild(grid);
+        list.appendChild(wrap);
+      };
+
+      list.classList.remove('courses-grid');
+      list.style.display = 'flex';
+      list.style.flexDirection = 'column';
+      list.style.gap = '28px';
+
+      appendStackSection('Technical Stack', techStack);
+      appendStackSection('Non-Technical Stack', nonTechStack);
     } catch (err) {
       list.innerHTML = `<p class="err">${escHtml(err.message)}</p>`;
     }

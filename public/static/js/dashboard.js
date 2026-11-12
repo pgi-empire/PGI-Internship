@@ -151,14 +151,16 @@ function renderStudentInfo(s, t) {
   setText('prof-name', name);
 
   const track = s.domainName || 'Not Assigned';
-  const modeShort = `${s.mode || 'Online'} · ${s.timing || 'Schedule TBA'}`;
+  const modeLabel = s.mode || 'Online';
+  const timingLabel = s.timing || (modeLabel === 'Offline' ? '9 AM–6 PM' : '4–6 PM');
+  const singleModeDisplay = s.modeDisplay || `Mode: ${modeLabel} | Timing: ${timingLabel}`;
   setText('side-cand-track', track);
   setText('ov-track-title', track);
   setText('ov-spec-course', track);
   setText('ov-active-track-heading', `${track}`);
-  setText('hdr-mode-badge', modeShort);
-  setText('ov-track-mode', s.internshipPeriod ? `${s.mode || 'Online'} · ${s.internshipPeriod}` : modeShort);
-  setText('ov-mentor-schedule', `${s.batchName || 'Winter Cohort 2026'} · ${s.timing || 'Schedule TBA'}`);
+  setText('hdr-mode-badge', singleModeDisplay);
+  setText('ov-track-mode', s.internshipPeriod ? `${modeLabel} · ${s.internshipPeriod}` : singleModeDisplay);
+  setText('ov-mentor-schedule', `${s.batchName || 'Winter Cohort 2026'} · ${singleModeDisplay}`);
 
   const completed = Number(t.completedHours || 0);
   const pct = Math.min(100, Math.round((completed / 30.0) * 100));
@@ -232,7 +234,7 @@ function renderStudentInfo(s, t) {
   setText('prof-college', s.college || '—');
   setText('prof-dept', s.department || '—');
   setText('prof-year', s.passedOutYear || '—');
-  setText('supp-cohort-timing', s.timing || '4:00 PM – 6:00 PM IST');
+  setText('supp-cohort-timing', singleModeDisplay);
   setText('supp-ref-tag', sid && sid !== '—' ? `REF: ${sid}` : 'REF: STUDENT');
   const suppEnroll = document.getElementById('supp-enroll-badge');
   if (suppEnroll) {
@@ -1193,7 +1195,7 @@ async function loadMentors() {
       advCohortEl.textContent = `${batchName.toUpperCase()} // ADVISORY`;
     }
     if (batchPill) {
-      batchPill.textContent = `${batchName} · ${d.mode || 'Online'}${d.timings ? ' · ' + d.timings : ''}`;
+      batchPill.textContent = `${batchName} · ${d.modeDisplay || `Mode: ${d.mode || 'Online'} | Timing: ${d.timings || '4–6 PM'}`}`;
     }
 
     const assigned = d.assignedMentor;
@@ -1213,7 +1215,7 @@ async function loadMentors() {
           <div>
             <strong style="font-size:0.88rem;color:var(--hub-navy);">Assigned Mentor: Pending Allocation</strong>
             <p style="margin:3px 0 0;font-size:0.79rem;color:var(--hub-muted);">
-              Your primary mentor from the cohort faculty below will be linked prior to batch start (${escHtml(d.timings || 'Schedule TBA')}).
+              Your primary mentor from the cohort faculty below will be linked prior to batch start (${escHtml(d.modeDisplay || `Mode: ${d.mode || 'Online'} | Timing: ${d.timings || '4–6 PM'}`)}).
             </p>
           </div>
           <span class="asg-state-badge pending">Pending</span>
@@ -1304,7 +1306,7 @@ async function loadCertificatesStatus() {
 
     // Populate real student details in portrait preview
     setText('cert-prev-name', name);
-    setText('cert-prev-desc', 'has successfully completed the Winter Internship and Training Program during the student-mentioned dates with Plant Green Inertia. We appreciate their dedication and wish them success in all future endeavours.');
+    setText('cert-prev-desc', `has successfully completed the ${track} (Winter Internship and Training Program) during the student-mentioned dates with Plant Green Inertia. We appreciate their dedication and wish them success in all future endeavours.`);
     setText('cert-prev-no', d.certificateId || 'Pending Issuance');
     setText('cert-prev-date', d.issuedOn ? new Date(d.issuedOn).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Pending Issuance');
 
@@ -1372,12 +1374,17 @@ function openCertFullscreen() {
   const srcCert = document.querySelector('#mod-certificates .cert-stage-frame .cert');
   const modal = document.getElementById('certFullModal');
   const slot = document.getElementById('certFullSlot');
+  const bodyEl = document.getElementById('certFullBody');
+  const closeBtn = document.getElementById('btn-cert-modal-close');
   if (!srcCert || !modal || !slot) return;
   const clone = srcCert.cloneNode(true);
   clone.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
   slot.innerHTML = '';
   slot.appendChild(clone);
   modal.classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+  if (bodyEl) bodyEl.scrollTop = 0;
+  if (closeBtn) closeBtn.focus();
 }
 
 function closeCertFullscreen() {
@@ -1385,7 +1392,17 @@ function closeCertFullscreen() {
   const slot = document.getElementById('certFullSlot');
   if (modal) modal.classList.add('hidden');
   if (slot) slot.innerHTML = '';
+  document.body.style.overflow = '';
 }
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    const modal = document.getElementById('certFullModal');
+    if (modal && !modal.classList.contains('hidden')) {
+      closeCertFullscreen();
+    }
+  }
+});
 
 function copyCredentialLink() {
   const d = cachedCertPayload;

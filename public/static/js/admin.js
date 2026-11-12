@@ -2507,7 +2507,7 @@ async function loadCertificates() {
             <p style="margin:0 0 10px;font-size:0.88rem;color:var(--adm-slate);line-height:1.45;">Structured PDFKit credential with attendance hours summary, official PGI verification seal, and public verification URL.</p>
             <div style="background:#F8FAFC;border:1px solid var(--adm-line);border-radius:9px;padding:9px 11px;font-size:0.86rem;">
               <div style="font-size:0.76rem;font-weight:800;color:var(--adm-muted);margin-bottom:3px;">AUTHORIZED SIGNATORIES ON PDF</div>
-              <div><strong>Dr. K. Ravindran</strong> &bull; Lead Academic Architect</div>
+              <div><strong>Founder</strong> &bull; Plant Green Inertia</div>
               <div style="color:var(--adm-slate);"><strong>Director of Operations</strong> &bull; Executive Governing Board</div>
             </div>
           </div>
@@ -4467,7 +4467,7 @@ async function loadSettingsView() {
             </div>
             <div style="background:#F8FAFC;border:1px solid var(--adm-line);border-radius:10px;padding:10px 12px;font-size:0.88rem;margin-bottom:12px;">
               <div style="font-size:0.76rem;font-weight:800;color:var(--adm-muted);margin-bottom:4px;">OFFICIAL SIGNATORIES</div>
-              <div><strong>Dr. K. Ravindran</strong> &bull; Lead Academic Architect</div>
+              <div><strong>Founder</strong> &bull; Plant Green Inertia</div>
               <div style="color:var(--adm-slate);"><strong>Director of Operations</strong> &bull; Governing Board</div>
             </div>
             <button type="button" class="btn btn-outline btn-sm" onclick="showTab('certificates')">Open Certificates &amp; Gate &rarr;</button>

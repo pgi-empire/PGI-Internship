@@ -74,13 +74,10 @@ CREATE POLICY "Mentors manageable by admins only"
     )
   );
 
--- Seed Initial Mentors
+-- Seed Initial Mentor
 INSERT INTO public.mentors (name, email, phone, domain, title, bio)
 VALUES
-  ('Dr. K. Ravindran', 'ravindran.k@plantgreeninertia.com', '+91 94440 12345', 'Web Development & Cloud Architecture', 'Lead Academic Architect & Principal Mentor', '18+ years in distributed systems, full-stack enterprise architecture, and student mentorship.'),
-  ('Prof. Meenakshi Sundaram', 'meenakshi.s@plantgreeninertia.com', '+91 94440 23456', 'Android & Mobile Development', 'Mobile Systems Specialist', 'Ex-Samsung lead engineer, specializing in Android OS internals, MIT App Inventor, and edge mobile computing.'),
-  ('Arunachalam S.', 'arunachalam.s@plantgreeninertia.com', '+91 94440 34567', 'Digital Marketing & Growth', 'Head of Growth Engineering', 'Digital marketing director with expertise in SEO, analytics funnels, and enterprise acquisition campaigns.'),
-  ('Divya Bharathi', 'divya.b@plantgreeninertia.com', '+91 94440 45678', 'Business Analytics & Data', 'Senior Data Strategist', 'Analytics consultant focused on PowerBI, SQL warehousing, and predictive market modeling.')
+  ('DHAKSHANA MOORTHY', 'checkmail@dhakshanamoorthy.in', '7708668085', 'Web Development', 'Mentor', '')
 ON CONFLICT (email) DO NOTHING;
 
 -- 3. Issued Certificates Registry

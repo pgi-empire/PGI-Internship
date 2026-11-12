@@ -10,7 +10,9 @@ import {
   loadRecordedVideos,
   saveRecordedVideo,
   deleteRecordedVideo,
-  resolveCanonicalDomain
+  resolveCanonicalDomain,
+  resolveModeAndTiming,
+  resolveEnrolledCourseTrack
 } from './logic.js';
 import {
   deleteCouponByCode,
@@ -27,10 +29,16 @@ import { buildReceiptPDF } from './receipt.js';
 // Fallback in-memory stores for offline testing / fast dev
 const localAuditLogs = [];
 const localMentors = [
-  { id: 'm1', name: 'Dr. K. Ravindran', email: 'ravindran.k@plantgreeninertia.com', phone: '+91 94440 12345', domain: 'Full-Stack Web Development & Cloud Architecture', title: 'Lead Academic Architect & Principal Mentor', bio: '18+ years in distributed systems, full-stack enterprise architecture, and student mentorship.', active: true },
-  { id: 'm2', name: 'Prof. Meenakshi Sundaram', email: 'meenakshi.s@plantgreeninertia.com', phone: '+91 94440 23456', domain: 'Android & Mobile Development', title: 'Mobile Systems Specialist', bio: 'Specializing in Android OS internals, MIT App Inventor, and edge mobile computing.', active: true },
-  { id: 'm3', name: 'Arunachalam S.', email: 'arunachalam.s@plantgreeninertia.com', phone: '+91 94440 34567', domain: 'Digital Marketing & Growth', title: 'Head of Growth Engineering', bio: 'Digital marketing director with expertise in SEO, analytics funnels, and enterprise acquisition.', active: true },
-  { id: 'm4', name: 'Divya Bharathi', email: 'divya.b@plantgreeninertia.com', phone: '+91 94440 45678', domain: 'Business Analytics & Data', title: 'Senior Data Strategist', bio: 'Analytics consultant focused on PowerBI, SQL warehousing, and predictive market modeling.', active: true }
+  {
+    id: '9765c22e-dcf8-4ef6-a920-36dc25406b76',
+    name: 'DHAKSHANA MOORTHY',
+    email: 'checkmail@dhakshanamoorthy.in',
+    phone: '7708668085',
+    domain: 'Web Development',
+    title: 'Mentor',
+    bio: '',
+    active: true
+  }
 ];
 const localCertificates = new Map();
 const localNotifications = [
@@ -328,7 +336,7 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
       rows(db.from('internship_applications').select('*').order('created_at', { ascending: false }).limit(5000)),
       rows(db.from('assessment_attempts').select('id,user_id,status,score_percent,started_at,correct_count,total_questions').order('started_at', { ascending: false })),
       rows(db.from('scholarship_coupons').select('user_id,code,discount_percent,expires_at,status')),
-      rows(db.from('enrollments').select('user_id,batch_id,status,kind,amount_paise,transaction_ref,enrolled_at,receipt_no,student_id')),
+      rows(db.from('enrollments').select('user_id,batch_id,course_id,status,kind,amount_paise,transaction_ref,enrolled_at,receipt_no,student_id,courses(title,duration)')),
       rows(db.from('student_attendance').select('student_id,user_id,status,hours_logged')),
       rows(db.from('batches').select('id,name')),
       rows(db.from('mentors').select('id,name,domain'))
@@ -380,6 +388,8 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
       const cp = coupons.find(c => c.user_id === uid);
       const en = enrollments.find(e => e.user_id === uid);
       const sid = en?.student_id || prof?.student_id || appRec.application_id?.replace('PGI-W26-', 'PGI-S26-') || 'PGI-S26-0001';
+      const paidTrack = resolveEnrolledCourseTrack({ enrollment: en, appRecord: appRec });
+      const resolvedMode = resolveModeAndTiming(en?.mode || appRec.mode || prof?.mode || meta.mode).mode;
       const att = attMap[sid] || (uid ? attMap[uid] : null) || { present: 0, absent: 0, hours: 0 };
 
       const totalDays = att.present + att.absent;
@@ -396,9 +406,9 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
         college: appRec.college || 'Engineering College',
         department: appRec.department || 'Computer Science',
         passedOutYear: appRec.passed_out_year || '2026',
-        domainType: appRec.domain_type || 'Technical',
-        domainName: appRec.domain_name || 'Full-Stack Web Development',
-        mode: appRec.mode || 'Online',
+        domainType: paidTrack.domainType,
+        domainName: paidTrack.title,
+        mode: resolvedMode,
         duration: appRec.duration || '30 Hours',
         internshipPeriod: appRec.internship_period || '1 month',
         referralCode: appRec.referral_code || 'direct',
@@ -1342,12 +1352,24 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
     const completedHours = isCompletedOffline ? Math.max(rawCompletedHours, 30.0) : rawCompletedHours;
     const attendancePercentage = isCompletedOffline ? (rawAttendancePct > 0 ? rawAttendancePct : 100.0) : rawAttendancePct;
 
+    let authoritativeDomain = domain || 'Full-Stack Web Development Track';
+    try {
+      const { data: paidEnr } = await db
+        .from('enrollments')
+        .select('courses(title)')
+        .eq('student_id', studentId)
+        .order('enrolled_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (paidEnr?.courses?.title) authoritativeDomain = paidEnr.courses.title;
+    } catch {}
+
     const certId = certificateNumber(studentId);
     const certRecord = {
       certificate_id: certId,
       student_id: studentId,
       student_name: studentName || 'Candidate',
-      domain: domain || 'Full-Stack Web Development Track',
+      domain: authoritativeDomain,
       duration: '30 Hours',
       completed_hours: completedHours,
       attendance_percentage: attendancePercentage,
