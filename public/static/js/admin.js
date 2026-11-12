@@ -867,6 +867,7 @@ function renderStudentsTable() {
             </select>
             <button type="button" class="btn btn-outline btn-sm" onclick="openStudentModal(${idx})">Manage</button>
             ${s.studentId ? `<button type="button" class="btn btn-green btn-sm" onclick="jumpToStudentAttendance(${idx})">Log Att.</button>` : ''}
+            <button type="button" class="btn btn-danger btn-sm" onclick="openRemoveStudentModal(${idx})" title="Remove this student permanently">Remove</button>
           </div>
         </td>
       </tr>`;
@@ -1052,10 +1053,10 @@ function openRemoveAllStudentsModal() {
       <button type="button" class="btn btn-outline btn-sm" onclick="closeModal()">Close</button>
     </div>
     <p style="font-size:0.92rem;color:var(--adm-slate);margin:0 0 12px;">
-      This permanently deletes <strong>all ${cacheStudents.length} student &amp; candidate records</strong> including applications, assessment attempts, coupons, payment orders, enrollments, attendance logs, submissions, project reports, certificates, and non-admin student login accounts.
+      This permanently deletes <strong>all ${cacheStudents.length} student &amp; candidate records across all cohorts (including Vijayadashami &amp; Diwali batches)</strong>, including applications, assessment attempts, coupons, payment orders, enrollments, attendance logs, submissions, project reports, certificates, and non-admin student login accounts.
     </p>
     <p style="font-size:0.88rem;color:var(--adm-muted);margin:0 0 12px;">
-      Admin accounts, mentors, batches, question bank, courses, and platform settings will be preserved.
+      Tip: To delete only one student without affecting historical cohorts, click <strong>Remove</strong> on that student's row instead. Admin accounts, mentors, batch definitions, question bank, courses, and platform settings will be preserved.
     </p>
     <form onsubmit="event.preventDefault(); executeRemoveAllStudents();">
       <label class="f-lbl" for="confirm-purge-stu">Type <code>DELETE ALL</code> to confirm permanent removal</label>
@@ -1088,6 +1089,61 @@ async function executeRemoveAllStudents() {
     if (btn) {
       btn.disabled = false;
       btn.textContent = 'Permanently Remove All Students';
+    }
+    showToast(err.message, true);
+  }
+}
+
+function openRemoveStudentModal(idx) {
+  const s = cacheStudents[idx];
+  if (!s) return;
+  const uidLabel = escHtml(s.studentId || s.applicationId || s.id || 'Student');
+  openModal(`
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <div>
+        <span class="pill red">REMOVE CANDIDATE</span>
+        <h3 style="margin:6px 0 0;font-family:'Space Grotesk',sans-serif;font-size:1.15rem;color:var(--adm-red);">Remove Particular Student</h3>
+      </div>
+      <button type="button" class="btn btn-outline btn-sm" onclick="closeModal()">Close</button>
+    </div>
+    <div style="background:#FFF5F5;border:1px solid #FECACA;border-radius:10px;padding:12px 14px;margin-bottom:12px;font-size:0.9rem;">
+      <div style="font-weight:800;color:var(--adm-navy);">${escHtml(s.name || 'Candidate')} <span class="pill blue" style="margin-left:6px;">${uidLabel}</span></div>
+      <div style="color:var(--adm-slate);margin-top:4px;">${escHtml(s.email || '—')} &bull; ${escHtml(s.assignedBatch || 'Cohort')}</div>
+    </div>
+    <p style="font-size:0.9rem;color:var(--adm-slate);margin:0 0 14px;">
+      This permanently removes <strong>only this student's</strong> application, assessment attempts, coupon, payment orders, enrollment, attendance logs, project report, certificate, and login account. All other students (including Vijayadashami &amp; Diwali cohorts) stay completely untouched.
+    </p>
+    <div style="display:flex;justify-content:flex-end;gap:10px;">
+      <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
+      <button type="button" id="btn-confirm-remove-stu" class="btn btn-danger" onclick="executeRemoveStudent(${idx})">Permanently Remove Student</button>
+    </div>`);
+}
+
+async function executeRemoveStudent(idx) {
+  const s = cacheStudents[idx];
+  if (!s) return;
+  const btn = $('btn-confirm-remove-stu');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Removing...';
+  }
+  try {
+    const qs = new URLSearchParams({
+      email: s.email || '',
+      studentId: s.studentId || '',
+      applicationId: s.applicationId || '',
+      applicationRecordId: s.applicationRecordId || ''
+    });
+    const targetKey = encodeURIComponent(s.id || s.applicationRecordId || s.applicationId || s.email || 'student');
+    await api(`/api/admin/students/${targetKey}?${qs.toString()}`, { method: 'DELETE' });
+    cacheStudents.splice(idx, 1);
+    closeModal();
+    showToast(`Removed ${s.name || s.email || 'student'} cleanly.`);
+    await loadStudents();
+  } catch (err) {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Permanently Remove Student';
     }
     showToast(err.message, true);
   }
@@ -1181,6 +1237,11 @@ function openStudentModal(idx) {
           ${s.mobileOverride ? 'Revoke Mobile Override' : 'Allow Mobile Assessment'}
         </button>
       </div>
+    </div>
+
+    <div style="margin-top:16px;padding-top:14px;border-top:1px solid #FECACA;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+      <div style="font-size:0.84rem;color:var(--adm-muted);">Permanently delete only this student's records &amp; login account.</div>
+      <button type="button" class="btn btn-danger btn-sm" onclick="openRemoveStudentModal(${idx})">Remove This Student</button>
     </div>`);
 }
 

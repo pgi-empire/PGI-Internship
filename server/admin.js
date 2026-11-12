@@ -675,6 +675,225 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
     });
   });
 
+  // Remove a SINGLE Particular Student & Candidate (Preserves all other students & historical batches)
+  A('delete', '/students/:id', async (req, res) => {
+    const rawTarget = String(req.params.id || '').trim();
+    const isUuid = s => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(s || ''));
+    const q = req.query || {};
+    const b = req.body || {};
+
+    let email = String(q.email || b.email || '').trim().toLowerCase();
+    let studentId = String(q.studentId || b.studentId || '').trim();
+    let applicationId = String(q.applicationId || b.applicationId || '').trim().toUpperCase();
+    let applicationRecordId = String(q.applicationRecordId || b.applicationRecordId || '').trim();
+    let uid = isUuid(rawTarget) ? rawTarget : null;
+    let candidateName = '';
+
+    // Resolve application row if target or hint identifies one
+    let appRow = null;
+    try {
+      if (isUuid(applicationRecordId)) {
+        const { data } = await db.from('internship_applications').select('*').eq('id', applicationRecordId).maybeSingle();
+        if (data) appRow = data;
+      }
+      if (!appRow && applicationId) {
+        const { data } = await db.from('internship_applications').select('*').eq('application_id', applicationId).maybeSingle();
+        if (data) appRow = data;
+      }
+      if (!appRow && isUuid(rawTarget)) {
+        const { data } = await db.from('internship_applications').select('*').eq('id', rawTarget).maybeSingle();
+        if (data) {
+          appRow = data;
+          if (!applicationRecordId) applicationRecordId = data.id;
+        }
+      }
+      if (!appRow && email) {
+        const { data } = await db.from('internship_applications').select('*').ilike('email', email).maybeSingle();
+        if (data) appRow = data;
+      }
+    } catch {}
+
+    if (appRow) {
+      if (!email && appRow.email) email = String(appRow.email).trim().toLowerCase();
+      if (!applicationRecordId && appRow.id) applicationRecordId = appRow.id;
+      if (!applicationId && appRow.application_id) applicationId = String(appRow.application_id).trim().toUpperCase();
+      if (!candidateName && appRow.full_name) candidateName = appRow.full_name;
+    }
+
+    // Resolve Supabase Auth user ID (prefer auth user lookup if uid is applicationRecordId rather than auth uid)
+    let authUser = null;
+    if (uid) {
+      try {
+        const { data } = await db.auth.admin.getUserById(uid);
+        if (data?.user) authUser = data.user;
+        else uid = null;
+      } catch {
+        uid = null;
+      }
+    }
+    if (!uid && email) {
+      try {
+        const { data: userList } = await db.auth.admin.listUsers({ page: 1, perPage: 1000 });
+        const matched = (userList?.users || []).find(u => String(u.email || '').toLowerCase() === email);
+        if (matched) {
+          authUser = matched;
+          uid = matched.id;
+        }
+      } catch {}
+    }
+
+    if (uid) {
+      if (req.user?.id && uid === req.user.id) {
+        throw fail(400, 'You cannot remove your own active administrator account.');
+      }
+      try {
+        const { data: prof } = await db.from('profiles').select('id,role,student_id,full_name').eq('id', uid).maybeSingle();
+        if (prof?.role === 'admin') {
+          throw fail(400, 'Administrator accounts cannot be removed from student management.');
+        }
+        if (!studentId && prof?.student_id) studentId = prof.student_id;
+        if (!candidateName && prof?.full_name) candidateName = prof.full_name;
+      } catch (err) {
+        if (err?.status === 400) throw err;
+      }
+    }
+
+    if (!uid && !applicationRecordId && !applicationId && !studentId && !email) {
+      throw fail(404, 'Student record not found.');
+    }
+
+    if (!studentId && uid) {
+      try {
+        const { data: en } = await db.from('enrollments').select('student_id').eq('user_id', uid).maybeSingle();
+        if (en?.student_id) studentId = en.student_id;
+      } catch {}
+    }
+    if (!studentId && applicationId) {
+      studentId = applicationId.replace('PGI-W26-', 'PGI-S26-');
+    }
+
+    const clearedTables = [];
+    const delByUserOrStudent = async (table, byStudent = true) => {
+      let did = false;
+      if (uid) {
+        try {
+          const { error } = await db.from(table).delete().eq('user_id', uid);
+          if (!error) did = true;
+        } catch {}
+      }
+      if (byStudent && studentId) {
+        try {
+          const { error } = await db.from(table).delete().eq('student_id', studentId);
+          if (!error) did = true;
+        } catch {}
+      }
+      if (did) clearedTables.push(table);
+    };
+
+    // FK-safe deletion order for a single candidate
+    await delByUserOrStudent('certificates', true);
+    await delByUserOrStudent('student_attendance', true);
+    await delByUserOrStudent('student_assignments', true);
+    await delByUserOrStudent('student_projects', true);
+    await delByUserOrStudent('student_queries', false);
+    await delByUserOrStudent('password_resets', false);
+    await delByUserOrStudent('enrollments', true);
+    await delByUserOrStudent('payment_orders', true);
+
+    if (uid) {
+      try {
+        const { error } = await db.from('scholarship_coupons').delete().eq('user_id', uid).neq('code', TEST_COUPON_CODE);
+        if (!error) clearedTables.push('scholarship_coupons');
+      } catch {}
+
+      try {
+        const { data: atts } = await db.from('assessment_attempts').select('id').eq('user_id', uid);
+        const attemptIds = (atts || []).map(a => a.id).filter(Boolean);
+        if (attemptIds.length) {
+          try { await db.from('proctoring_violations').delete().in('attempt_id', attemptIds); } catch {}
+          try { await db.from('responses').delete().in('attempt_id', attemptIds); } catch {}
+        }
+        const { error } = await db.from('assessment_attempts').delete().eq('user_id', uid);
+        if (!error) clearedTables.push('assessment_attempts');
+      } catch {}
+    }
+
+    // Delete internship_applications row(s)
+    let appDeleted = false;
+    if (isUuid(applicationRecordId)) {
+      try {
+        const { error } = await db.from('internship_applications').delete().eq('id', applicationRecordId);
+        if (!error) appDeleted = true;
+      } catch {}
+    }
+    if (applicationId) {
+      try {
+        const { error } = await db.from('internship_applications').delete().eq('application_id', applicationId);
+        if (!error) appDeleted = true;
+      } catch {}
+    }
+    if (email) {
+      try {
+        const { error } = await db.from('internship_applications').delete().ilike('email', email);
+        if (!error) appDeleted = true;
+      } catch {}
+    }
+    if (appDeleted) clearedTables.push('internship_applications');
+
+    // Delete profile & Supabase Auth user
+    let deletedAuthUser = false;
+    if (uid) {
+      try {
+        const { error } = await db.from('profiles').delete().eq('id', uid).neq('role', 'admin');
+        if (!error) clearedTables.push('profiles');
+      } catch {}
+      try {
+        const { error: delErr } = await db.auth.admin.deleteUser(uid);
+        if (!delErr) deletedAuthUser = true;
+      } catch {}
+    }
+
+    // Clear in-memory caches
+    if (studentId) localCertificates.delete(studentId);
+    if (uid) {
+      localCertificates.delete(uid);
+      sharedDevicePolicyState.mobileOverrides.delete(`uid:${uid}`);
+    }
+    if (email) sharedDevicePolicyState.mobileOverrides.delete(`email:${email}`);
+    if (applicationId) sharedDevicePolicyState.mobileOverrides.delete(`app:${applicationId}`);
+    if (Array.isArray(sharedSupportTickets)) {
+      for (let i = sharedSupportTickets.length - 1; i >= 0; i--) {
+        const t = sharedSupportTickets[i];
+        if ((email && String(t?.email || '').toLowerCase() === email) || (studentId && t?.studentId === studentId)) {
+          sharedSupportTickets.splice(i, 1);
+        }
+      }
+    }
+    try { bustBatchCache?.(); } catch {}
+
+    await logAudit(req, 'REMOVE_STUDENT', 'student', studentId || applicationId || email || rawTarget, {
+      name: candidateName || null,
+      email: email || null,
+      studentId: studentId || null,
+      applicationId: applicationId || null,
+      uid: uid || null,
+      deletedAuthUser
+    });
+
+    res.json({
+      ok: true,
+      deletedAuthUser,
+      clearedTables,
+      removed: {
+        uid: uid || null,
+        email: email || null,
+        studentId: studentId || null,
+        applicationId: applicationId || null,
+        name: candidateName || null
+      }
+    });
+  });
+
   // Remove ALL Student & Candidate Details (Preserves admin accounts, mentors, batches, questions, courses & settings)
   A('delete', '/students', async (req, res) => {
     const adminIds = new Set();

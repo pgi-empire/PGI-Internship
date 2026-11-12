@@ -154,6 +154,10 @@
   let rafId = null;
 
   function render(now = performance.now()) {
+    if (document.documentElement.classList.contains('pgi-gate-lock')) {
+      rafId = null;
+      return;
+    }
     ctx.clearRect(0, 0, width, height);
 
     // Subtle evolving winter breeze gust across all depth planes
@@ -194,12 +198,18 @@
         cancelAnimationFrame(rafId);
         rafId = null;
       }
-    } else if (rafId === null) {
+    } else if (rafId === null && !document.documentElement.classList.contains('pgi-gate-lock')) {
       rafId = requestAnimationFrame(render);
     }
   });
 
-  if (!document.hidden) {
+  document.addEventListener('pgi:icegate:close', () => {
+    if (!document.hidden && rafId === null) {
+      rafId = requestAnimationFrame(render);
+    }
+  });
+
+  if (!document.hidden && !document.documentElement.classList.contains('pgi-gate-lock')) {
     rafId = requestAnimationFrame(render);
   }
 })();

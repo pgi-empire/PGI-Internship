@@ -257,18 +257,6 @@
     const use3D = !reduceMotion && hasWebGL() && !isLowPowerDevice() && window.IceWallGate3D;
 
     if (use3D) {
-      let backdropFallback = null;
-      if (window.IceWallGate) {
-        backdropFallback = window.IceWallGate.create({
-          stage,
-          reducedMotion: true,
-          onProgress: function () {},
-          onReady: function () {},
-          onHitProgress: updateCrystals,
-          onComplete: closeGate,
-          playSound: playHitSound
-        });
-      }
       try {
         rootEl.classList.add('is-3d-active');
         activeGate = await window.IceWallGate3D.create({
@@ -278,27 +266,13 @@
           onHitProgress: updateCrystals,
           onComplete: closeGate,
           playSound: playHitSound,
-          onReady: () => {
-            if (backdropFallback && typeof backdropFallback.dispose === 'function') {
-              backdropFallback.dispose();
-              backdropFallback = null;
-            }
-            onReady();
-          }
+          onReady
         });
         return;
       } catch (err) {
         console.warn('IceWallGate3D fell back to Canvas 2D:', err && (err.message || err.type || err), err?.target?.src || err?.target?.responseURL || '');
         rootEl.classList.remove('is-3d-active');
-        Array.from(stage.querySelectorAll('canvas')).forEach(cv => {
-          if (!backdropFallback || cv.style.opacity === '0') cv.remove();
-        });
-        if (backdropFallback) {
-          rootEl.classList.add('is-canvas-fallback');
-          activeGate = backdropFallback;
-          onReady();
-          return;
-        }
+        Array.from(stage.querySelectorAll('canvas')).forEach(cv => cv.remove());
       }
     }
 

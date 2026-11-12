@@ -332,3 +332,137 @@ test('batch enrollment counts aggregate real enrollments and exclude test/cancel
     srv.close();
   }
 });
+
+test('DELETE /api/admin/students/:id removes only target student across tables and preserves other cohorts and admins', async () => {
+  const { default: express } = await import('express');
+  const { mountAdmin } = await import('../admin.js');
+
+  const uidA = '11111111-1111-4111-8111-111111111111';
+  const uidB = '22222222-2222-4222-8222-222222222222';
+  const adminUid = '99999999-9999-4999-8999-999999999999';
+
+  const tables = {
+    profiles: [
+      { id: adminUid, role: 'admin', full_name: 'Admin' },
+      { id: uidA, role: 'student', student_id: 'PGI-S26-1001', full_name: 'Remove Me' },
+      { id: uidB, role: 'student', student_id: 'PGI-S25-0026', full_name: 'Vijayadashami Fellow' }
+    ],
+    internship_applications: [
+      { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', application_id: 'PGI-W26-1001', email: 'removeme@test.com', full_name: 'Remove Me' },
+      { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', application_id: 'PGI-V25-0026', email: 'vijayadashami@test.com', full_name: 'Vijayadashami Fellow' }
+    ],
+    enrollments: [
+      { id: 'e1', user_id: uidA, student_id: 'PGI-S26-1001', batch_id: 'w26' },
+      { id: 'e2', user_id: uidB, student_id: 'PGI-S25-0026', batch_id: 'vijayadashami' }
+    ],
+    assessment_attempts: [{ id: 'att-1', user_id: uidA }, { id: 'att-2', user_id: uidB }],
+    scholarship_coupons: [
+      { id: 'c1', user_id: uidA, code: 'PGI-W26-ABCD' },
+      { id: 'c-test', user_id: uidA, code: 'PGITEST1' },
+      { id: 'c2', user_id: uidB, code: 'PGI-V25-KEEP' }
+    ],
+    payment_orders: [{ id: 'po1', user_id: uidA }, { id: 'po2', user_id: uidB }],
+    certificates: [{ id: 'cert1', user_id: uidA, student_id: 'PGI-S26-1001' }, { id: 'cert2', user_id: uidB, student_id: 'PGI-S25-0026' }],
+    student_attendance: [{ id: 'sa1', user_id: uidA, student_id: 'PGI-S26-1001' }, { id: 'sa2', user_id: uidB, student_id: 'PGI-S25-0026' }],
+    student_assignments: [],
+    student_projects: [],
+    proctoring_violations: [{ id: 'pv1', attempt_id: 'att-1' }, { id: 'pv2', attempt_id: 'att-2' }],
+    responses: [],
+    admin_audit_logs: []
+  };
+  const deletedAuth = [];
+
+  const mockDb = {
+    auth: {
+      admin: {
+        getUserById: async id => ({ data: { user: id === uidA || id === uidB || id === adminUid ? { id } : null }, error: null }),
+        listUsers: async () => ({ data: { users: [{ id: uidA, email: 'removeme@test.com' }, { id: uidB, email: 'vijayadashami@test.com' }] }, error: null }),
+        deleteUser: async id => { deletedAuth.push(id); return { error: null }; }
+      }
+    },
+    from(table) {
+      const filters = [];
+      let op = 'select';
+      let payload = null;
+      const match = r => filters.every(([k, v, kind]) => {
+        if (kind === 'eq') return String(r[k] ?? '') === String(v ?? '');
+        if (kind === 'neq') return String(r[k] ?? '') !== String(v ?? '');
+        if (kind === 'ilike') return String(r[k] ?? '').toLowerCase() === String(v ?? '').toLowerCase();
+        if (kind === 'in') return v.includes(r[k]);
+        return true;
+      });
+      const exec = () => {
+        const list = tables[table] || (tables[table] = []);
+        if (op === 'insert') {
+          list.push(payload);
+          return { data: [payload], error: null };
+        }
+        if (op === 'delete') {
+          const kept = [];
+          const removed = [];
+          for (const r of list) (match(r) ? removed : kept).push(r);
+          tables[table] = kept;
+          return { data: removed, error: null };
+        }
+        return { data: list.filter(match), error: null };
+      };
+      const q = {
+        select() { return q; },
+        delete() { op = 'delete'; return q; },
+        insert(p) { op = 'insert'; payload = p; return q; },
+        eq(k, v) { filters.push([k, v, 'eq']); return q; },
+        neq(k, v) { filters.push([k, v, 'neq']); return q; },
+        ilike(k, v) { filters.push([k, v, 'ilike']); return q; },
+        in(k, v) { filters.push([k, v, 'in']); return q; },
+        single() { const r = exec(); return Promise.resolve({ data: r.data[0] || null, error: null }); },
+        maybeSingle() { const r = exec(); return Promise.resolve({ data: r.data[0] || null, error: null }); },
+        then(res, rej) { return Promise.resolve(exec()).then(res, rej); }
+      };
+      return q;
+    }
+  };
+
+  const app = express();
+  app.use(express.json());
+  mountAdmin({
+    app,
+    db: mockDb,
+    auth: (req, _res, next) => { req.user = { id: adminUid, email: 'admin@plantgreeninertia.com' }; next(); },
+    wrap: fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next),
+    fail: (code, msg) => Object.assign(new Error(msg), { status: code }),
+    reportData: async () => ({}),
+    sendPdf: () => {},
+    buildReportPDF: async () => Buffer.alloc(0),
+    reportId: () => 'R1'
+  });
+  app.use((err, _req, res, _next) => res.status(err.status || 500).json({ error: err.message }));
+
+  const srv = await new Promise(resolve => { const s = app.listen(0, () => resolve(s)); });
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    // 1. Refuse deleting admin self
+    const selfRes = await fetch(`${base}/api/admin/students/${adminUid}`, { method: 'DELETE' });
+    assert.equal(selfRes.status, 400);
+
+    // 2. Delete target student uidA
+    const res = await fetch(`${base}/api/admin/students/${uidA}?email=removeme%40test.com&studentId=PGI-S26-1001&applicationId=PGI-W26-1001`, { method: 'DELETE' });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.deletedAuthUser, true);
+    assert.deepEqual(deletedAuth, [uidA]);
+
+    // Target rows removed while Vijayadashami (uidB) & PGITEST1 stay intact
+    assert.equal(tables.enrollments.length, 1);
+    assert.equal(tables.enrollments[0].user_id, uidB);
+    assert.equal(tables.internship_applications.length, 1);
+    assert.equal(tables.internship_applications[0].email, 'vijayadashami@test.com');
+    assert.equal(tables.certificates.length, 1);
+    assert.equal(tables.student_attendance.length, 1);
+    assert.equal(tables.proctoring_violations.length, 1);
+    assert.ok(tables.scholarship_coupons.some(c => c.code === 'PGITEST1'));
+    assert.ok(tables.scholarship_coupons.some(c => c.user_id === uidB));
+  } finally {
+    srv.close();
+  }
+});

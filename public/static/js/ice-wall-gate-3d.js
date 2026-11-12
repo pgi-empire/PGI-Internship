@@ -6,8 +6,6 @@
   'use strict';
 
   const THREE_DRACO_PATH = 'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/libs/draco/gltf/';
-  const CANNON_CDN_URL = 'https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js';
-  const HDRI_PATH = '/static/hdr/blue_lagoon_night_1k.hdr';
   const HAMMER_GLB_PATH = '/static/models/norse-hammer.glb';
 
   const WALL_W = 9.2;
@@ -56,7 +54,7 @@
     const p2 = rng() * 6.28;
 
     const sites = [];
-    for (let k = 0; k < 22; k++) {
+    for (let k = 0; k < 14; k++) {
       sites.push({
         x: (rng() - 0.5) * w * 1.15,
         y: (rng() - 0.5) * h * 1.15,
@@ -218,8 +216,8 @@
    */
   function createFractureOverlayCanvas() {
     const c = document.createElement('canvas');
-    c.width = 1024;
-    c.height = 512;
+    c.width = 768;
+    c.height = 384;
     const ctx = c.getContext('2d');
     const impacts = [];
 
@@ -385,33 +383,45 @@
 
     onProgress(0.08);
 
-    const [THREE, { GLTFLoader }, { DRACOLoader }, { RGBELoader }] = await Promise.all([
+    const texDir = '/static/textures/ice/1k';
+    const hammerPromise = fetch(HAMMER_GLB_PATH).then(r => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('GLB fetch failed'))));
+    const preloadImg = url => new Promise(resolve => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = url;
+    });
+    const colorImgPromise = preloadImg(`${texDir}/ice_color.webp`);
+    const normalImgPromise = preloadImg(`${texDir}/ice_normal.webp`);
+
+    const [THREE, { GLTFLoader }, { DRACOLoader }] = await Promise.all([
       import('three'),
       import('three/addons/loaders/GLTFLoader.js'),
-      import('three/addons/loaders/DRACOLoader.js'),
-      import('three/addons/loaders/RGBELoader.js')
+      import('three/addons/loaders/DRACOLoader.js')
     ]);
+
+    const dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath(THREE_DRACO_PATH);
+    if (typeof dracoLoader.preload === 'function') dracoLoader.preload();
 
     onProgress(0.28);
 
     const width = stage.clientWidth || window.innerWidth;
     const height = stage.clientHeight || window.innerHeight;
+    const dpr = window.devicePixelRatio || 1;
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: !isMobile,
+      antialias: !isMobile && dpr < 1.5,
       powerPreference: 'high-performance',
       alpha: false
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 1.5));
+    renderer.setPixelRatio(Math.min(dpr, isMobile ? 1.0 : 1.25));
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
-    if ('transmissionResolutionScale' in renderer) {
-      renderer.transmissionResolutionScale = isMobile ? 0.25 : 0.35;
-    }
+    renderer.shadowMap.enabled = false;
     renderer.domElement.style.opacity = '0';
     stage.appendChild(renderer.domElement);
 
@@ -603,109 +613,104 @@
     scene.add(flashSprite);
 
     // -----------------------------------------------------------------------
-    // 3. Assets + Deferred HDRI + Lazy cannon-es Physics Import
+    // 3. Assets + Instant Procedural Environment Reflection (Zero HDRI Wait)
     // -----------------------------------------------------------------------
-    const texDir = '/static/textures/ice/1k';
-    const texLoader = new THREE.TextureLoader();
-    const rgbeLoader = new RGBELoader();
     const gltfLoader = new GLTFLoader();
-    const dracoLoader = new DRACOLoader();
-    dracoLoader.setDecoderPath(THREE_DRACO_PATH);
     gltfLoader.setDRACOLoader(dracoLoader);
 
-    const loadTex = (url, isColor, repX = 2.6, repY = 1.6) => new Promise((resolve, reject) => {
-      texLoader.load(url, t => {
-        t.wrapS = t.wrapT = THREE.RepeatWrapping;
-        t.repeat.set(repX, repY);
-        t.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-        trackTex(t);
-        resolve(t);
-      }, undefined, reject);
+    const wrapLoadedImg = (imgPromise, isColor, repX = 2.6, repY = 1.6) => imgPromise.then(img => {
+      if (!img) return null;
+      const t = new THREE.Texture(img);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.repeat.set(repX, repY);
+      t.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      t.needsUpdate = true;
+      trackTex(t);
+      return t;
     });
 
     let loadedSteps = 0;
-    const totalSteps = isMobile ? 3 : 4;
+    const totalSteps = 3;
     const stepDone = () => {
       loadedSteps++;
       onProgress(0.28 + (loadedSteps / totalSteps) * 0.68);
     };
 
     let disposed = false;
-    let hdriLoaded = false;
-    function loadHdriAsync() {
-      if (disposed || hdriLoaded) return;
-      hdriLoaded = true;
+    function applyInstantProceduralEnv() {
+      if (disposed) return;
+      const envCanvas = document.createElement('canvas');
+      envCanvas.width = 128;
+      envCanvas.height = 64;
+      const ectx = envCanvas.getContext('2d');
+      const grad = ectx.createLinearGradient(0, 0, 0, 64);
+      grad.addColorStop(0.0, '#091428');
+      grad.addColorStop(0.42, '#2d5c8f');
+      grad.addColorStop(0.54, '#cbe7ff');
+      grad.addColorStop(0.68, '#1b355c');
+      grad.addColorStop(1.0, '#0a1426');
+      ectx.fillStyle = grad;
+      ectx.fillRect(0, 0, 128, 64);
+
+      const portalGlow = ectx.createRadialGradient(64, 34, 2, 64, 34, 26);
+      portalGlow.addColorStop(0, 'rgba(255, 246, 224, 0.85)');
+      portalGlow.addColorStop(1, 'rgba(185, 221, 245, 0)');
+      ectx.fillStyle = portalGlow;
+      ectx.fillRect(0, 0, 128, 64);
+
+      const envTex = new THREE.CanvasTexture(envCanvas);
+      envTex.mapping = THREE.EquirectangularReflectionMapping;
+      envTex.colorSpace = THREE.SRGBColorSpace;
       const pmrem = new THREE.PMREMGenerator(renderer);
-      rgbeLoader.load(HDRI_PATH, hdr => {
-        if (disposed) { hdr.dispose(); pmrem.dispose(); return; }
-        setTimeout(() => {
-          if (disposed) { hdr.dispose(); pmrem.dispose(); return; }
-          const rt = pmrem.fromEquirectangular(hdr);
-          hdr.dispose();
-          pmrem.dispose();
-          disposables.renderTargets.push(rt);
-          scene.environment = rt.texture;
-          scene.environmentIntensity = 0.72;
-        }, 50);
-      }, undefined, () => { pmrem.dispose(); });
+      const rt = pmrem.fromEquirectangular(envTex);
+      envTex.dispose();
+      pmrem.dispose();
+      disposables.renderTargets.push(rt);
+      scene.environment = rt.texture;
+      scene.environmentIntensity = 0.78;
     }
 
-    // Warm cannon-es in background once user begins interacting (or right after first frame)
-    let cannonPromise = null;
-    function ensureCannon() {
-      if (!cannonPromise) {
-        cannonPromise = import(CANNON_CDN_URL).catch(err => {
-          console.warn('cannon-es CDN unavailable, using kinematic shard physics:', err);
-          return null;
-        });
-      }
-      return cannonPromise;
-    }
-
-    const [iceColor, iceNormal, iceRoughness, hammerGltf] = await Promise.all([
-      loadTex(`${texDir}/ice_color.webp`, true).catch(() => null).then(v => { stepDone(); return v; }),
-      loadTex(`${texDir}/ice_normal.webp`, false).catch(() => null).then(v => { stepDone(); return v; }),
-      isMobile ? Promise.resolve(null) : loadTex(`${texDir}/ice_roughness.webp`, false).catch(() => null).then(v => { stepDone(); return v; }),
-      new Promise((resolve, reject) => {
-        gltfLoader.load(HAMMER_GLB_PATH, gltf => { stepDone(); resolve(gltf); }, undefined, reject);
-      })
+    const [iceColor, iceNormal, hammerGltf] = await Promise.all([
+      wrapLoadedImg(colorImgPromise, true).then(v => { stepDone(); return v; }),
+      wrapLoadedImg(normalImgPromise, false).then(v => { stepDone(); return v; }),
+      hammerPromise.then(buf => new Promise((resolve, reject) => {
+        gltfLoader.parse(buf, '', gltf => { stepDone(); resolve(gltf); }, reject);
+      }))
     ]);
+    applyInstantProceduralEnv();
 
     // -----------------------------------------------------------------------
-    // 4. Sculpted Glacier Wall + Fracture Crack Mask + Pre-Fractured Voronoi Shards
+    // 4. Sculpted Glacier Wall + Fracture Crack Mask + Deferred Voronoi Shards
     // -----------------------------------------------------------------------
     const wallGroup = new THREE.Group();
     scene.add(wallGroup);
 
+    // Single-pass physical ice (avoids costly offscreen transmission double-render pass)
     const iceWallMat = trackMat(new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color('#e2f2ff'),
+      color: new THREE.Color('#d8efff'),
       map: iceColor,
       normalMap: iceNormal,
       normalScale: new THREE.Vector2(1.05, 1.05),
-      roughnessMap: iceRoughness,
-      roughness: 0.22,
-      metalness: 0.0,
-      transmission: isMobile ? 0.50 : 0.72,
-      thickness: 1.05,
-      ior: 1.31,
-      attenuationColor: new THREE.Color('#69b9f0'),
-      attenuationDistance: 1.85,
+      roughness: 0.16,
+      metalness: 0.04,
+      transparent: true,
+      opacity: 0.90,
+      ior: 1.33,
+      reflectivity: 0.92,
       clearcoat: 0.88,
-      clearcoatRoughness: 0.16,
+      clearcoatRoughness: 0.14,
       emissive: new THREE.Color('#134173'),
-      emissiveIntensity: 0.24,
+      emissiveIntensity: 0.28,
       vertexColors: true,
-      envMapIntensity: 0.95
+      envMapIntensity: 1.05
     }));
 
     const wallRng = seededRand(2026);
-    const segW = isMobile ? 22 : 32;
-    const segH = isMobile ? 12 : 18;
+    const segW = isMobile ? 16 : 24;
+    const segH = isMobile ? 10 : 14;
     const coreGeo = trackGeo(sculptGlacierWallGeometry(THREE, WALL_W, WALL_H, 1.02, segW, segH, 2, 0, WALL_CENTER_Y, wallRng, true));
     const coreWall = new THREE.Mesh(coreGeo, iceWallMat);
     coreWall.position.set(0, WALL_CENTER_Y, 0);
-    coreWall.receiveShadow = true;
-    coreWall.castShadow = false;
     coreWall.name = 'GlacierWallCore';
     wallGroup.add(coreWall);
 
@@ -723,14 +728,11 @@
     crackMesh.position.set(0, WALL_CENTER_Y, 0.62);
     wallGroup.add(crackMesh);
 
-    // Detached & sagging Voronoi glacier sections (shown progressively on Hits 3 & 4, shattered on Hit 5)
-    const voronoiTargetCount = isMobile ? 56 : 124; // Strictly capped: <=60 mobile, 80-150 desktop
-    const voronoiCells = generateVoronoiCells(voronoiTargetCount, WALL_W * 0.48, WALL_H * 0.48, wallRng);
     const shardMat = trackMat(new THREE.MeshStandardMaterial({
       color: new THREE.Color('#8ec8f2'),
       map: iceColor,
       normalMap: iceNormal,
-      roughness: 0.24,
+      roughness: 0.22,
       metalness: 0.08,
       emissive: new THREE.Color('#134173'),
       emissiveIntensity: 0.22,
@@ -744,53 +746,55 @@
     shardGroup.position.set(0, WALL_CENTER_Y, 0);
     wallGroup.add(shardGroup);
 
-    voronoiCells.forEach((cell, idx) => {
-      const shape = new THREE.Shape();
-      shape.moveTo(cell.verts[0][0], cell.verts[0][1]);
-      for (let v = 1; v < cell.verts.length; v++) {
-        shape.lineTo(cell.verts[v][0], cell.verts[v][1]);
-      }
-      shape.closePath();
+    let shardsBuilt = false;
+    function buildVoronoiShards() {
+      if (shardsBuilt || disposed) return;
+      shardsBuilt = true;
+      const voronoiTargetCount = isMobile ? 22 : 38;
+      const voronoiCells = generateVoronoiCells(voronoiTargetCount, WALL_W * 0.48, WALL_H * 0.48, wallRng);
+      voronoiCells.forEach((cell, idx) => {
+        const shape = new THREE.Shape();
+        shape.moveTo(cell.verts[0][0], cell.verts[0][1]);
+        for (let v = 1; v < cell.verts.length; v++) {
+          shape.lineTo(cell.verts[v][0], cell.verts[v][1]);
+        }
+        shape.closePath();
 
-      const extrudeGeo = trackGeo(new THREE.ExtrudeGeometry(shape, {
-        depth: cell.depth,
-        bevelEnabled: true,
-        bevelThickness: 0.03,
-        bevelSize: 0.02,
-        bevelSegments: 1,
-        steps: 1
-      }));
-      extrudeGeo.translate(0, 0, -cell.depth * 0.5);
+        const extrudeGeo = trackGeo(new THREE.ExtrudeGeometry(shape, {
+          depth: cell.depth,
+          bevelEnabled: false,
+          steps: 1
+        }));
+        extrudeGeo.translate(0, 0, -cell.depth * 0.5);
 
-      const m = new THREE.Mesh(extrudeGeo, shardMat);
-      m.position.set(cell.cx, cell.cy, 0);
-      m.visible = false;
-      shardGroup.add(m);
+        const m = new THREE.Mesh(extrudeGeo, shardMat);
+        m.position.set(cell.cx, cell.cy, 0);
+        m.visible = false;
+        shardGroup.add(m);
 
-      const entry = {
-        mesh: m,
-        cell,
-        homeX: cell.cx,
-        homeY: cell.cy,
-        targetOffset: new THREE.Vector3(0, 0, 0),
-        targetRot: new THREE.Euler(0, 0, 0),
-        vx: 0,
-        vy: 0,
-        vz: 0,
-        rx: 0,
-        ry: 0,
-        rz: 0,
-        body: null
-      };
-      shardMeshes.push(entry);
+        const entry = {
+          mesh: m,
+          cell,
+          homeX: cell.cx,
+          homeY: cell.cy,
+          targetOffset: new THREE.Vector3(0, 0, 0),
+          targetRot: new THREE.Euler(0, 0, 0),
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          rx: 0,
+          ry: 0,
+          rz: 0
+        };
+        shardMeshes.push(entry);
 
-      // Select central & mid-zone chunks that visibly crack loose on Hits 3 & 4
-      if (sagBlocks.length < 12 && Math.hypot(cell.cx, cell.cy) < 2.25 && idx % 3 === 0) {
-        sagBlocks.push(entry);
-      }
-    });
+        if (sagBlocks.length < 8 && Math.hypot(cell.cx, cell.cy) < 2.25 && idx % 3 === 0) {
+          sagBlocks.push(entry);
+        }
+      });
+    }
 
-    // Portal light gap beams revealed behind breaking sections on Hits 3-4
+    // Portal light gap beams revealed behind breaking sections on Hit 2
     const beamMat = trackMat(new THREE.SpriteMaterial({
       map: portalTex,
       color: '#fff6de',
@@ -808,7 +812,7 @@
       beamSprites.push(b);
     }
 
-    // Internal Fracture Planes + Trapped Air Bubbles
+    // Batched Internal Fracture Planes + Trapped Air Bubbles (2 draw calls total)
     const fracMat = trackMat(new THREE.MeshBasicMaterial({
       color: '#e8f5ff',
       transparent: true,
@@ -816,19 +820,23 @@
       side: THREE.DoubleSide,
       depthWrite: false
     }));
-    for (let i = 0; i < (isMobile ? 10 : 18); i++) {
-      const fGeo = trackGeo(new THREE.PlaneGeometry(0.45 + wallRng() * 0.7, 0.38 + wallRng() * 0.65));
-      const fMesh = new THREE.Mesh(fGeo, fracMat);
-      fMesh.position.set((wallRng() - 0.5) * 6.2, -0.45 + (wallRng() - 0.5) * 1.9, (wallRng() - 0.5) * 0.40);
-      fMesh.rotation.set((wallRng() - 0.5) * 1.1, (wallRng() - 0.5) * 1.2, wallRng() * Math.PI);
-      wallGroup.add(fMesh);
+    const fracCount = isMobile ? 8 : 14;
+    const fracInst = new THREE.InstancedMesh(trackGeo(new THREE.PlaneGeometry(0.75, 0.65)), fracMat, fracCount);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < fracCount; i++) {
+      dummy.position.set((wallRng() - 0.5) * 6.2, -0.45 + (wallRng() - 0.5) * 1.9, (wallRng() - 0.5) * 0.40);
+      dummy.rotation.set((wallRng() - 0.5) * 1.1, (wallRng() - 0.5) * 1.2, wallRng() * Math.PI);
+      dummy.scale.set(0.7 + wallRng() * 0.85, 0.7 + wallRng() * 0.85, 1);
+      dummy.updateMatrix();
+      fracInst.setMatrixAt(i, dummy.matrix);
     }
+    wallGroup.add(fracInst);
 
-    const bubbleCount = isMobile ? 80 : 170;
-    const bubbleGeo = trackGeo(new THREE.SphereGeometry(0.02, 8, 8));
+    const bubbleCount = isMobile ? 60 : 120;
+    const bubbleGeo = trackGeo(new THREE.SphereGeometry(0.02, 6, 6));
     const bubbleMat = trackMat(new THREE.MeshBasicMaterial({ color: '#f5faff', transparent: true, opacity: 0.56, depthWrite: false }));
     const bubblesInst = new THREE.InstancedMesh(bubbleGeo, bubbleMat, bubbleCount);
-    const dummy = new THREE.Object3D();
+    dummy.rotation.set(0, 0, 0);
     for (let i = 0; i < bubbleCount; i++) {
       dummy.position.set((wallRng() - 0.5) * 6.4, -0.4 + (wallRng() - 0.5) * 2.2, (wallRng() - 0.5) * 0.54);
       const sx = 0.45 + wallRng() * 1.05;
@@ -838,25 +846,28 @@
     }
     wallGroup.add(bubblesInst);
 
-    // Arctic snow floor + Frost Drifts
+    // Arctic snow floor + Batched Frost Drifts (1 draw call)
     const snowFloor = new THREE.Mesh(
       trackGeo(new THREE.PlaneGeometry(18, 10)),
-      trackMat(new THREE.MeshStandardMaterial({ color: '#dceeff', map: iceColor, normalMap: iceNormal, roughness: 0.86, metalness: 0.02 }))
+      trackMat(new THREE.MeshStandardMaterial({ color: '#dceeff', roughness: 0.88, metalness: 0.02 }))
     );
     snowFloor.rotation.x = -Math.PI * 0.5;
     snowFloor.position.set(0, -1.96, 1.2);
-    snowFloor.receiveShadow = true;
     wallGroup.add(snowFloor);
 
-    const frostMat = trackMat(new THREE.MeshStandardMaterial({ color: '#eef6ff', map: iceColor, normalMap: iceNormal, roughness: 0.82, metalness: 0.02 }));
-    for (let i = 0; i < 15; i++) {
+    const frostMat = trackMat(new THREE.MeshStandardMaterial({ color: '#eef6ff', roughness: 0.84, metalness: 0.02 }));
+    const moundCount = 15;
+    const moundInst = new THREE.InstancedMesh(trackGeo(new THREE.DodecahedronGeometry(0.65, 0)), frostMat, moundCount);
+    for (let i = 0; i < moundCount; i++) {
       const sx = -4.9 + i * 0.7 + (wallRng() - 0.5) * 0.2;
-      const mound = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.54 + wallRng() * 0.42, 1)), frostMat);
-      mound.position.set(sx, -1.92 + wallRng() * 0.14, 0.46 + wallRng() * 0.25);
-      mound.scale.set(1.5, 0.46, 0.92);
-      mound.receiveShadow = true;
-      wallGroup.add(mound);
+      const sc = 0.85 + wallRng() * 0.65;
+      dummy.position.set(sx, -1.92 + wallRng() * 0.14, 0.46 + wallRng() * 0.25);
+      dummy.rotation.set(wallRng() * 0.4, wallRng() * Math.PI, wallRng() * 0.3);
+      dummy.scale.set(1.5 * sc, 0.46 * sc, 0.92 * sc);
+      dummy.updateMatrix();
+      moundInst.setMatrixAt(i, dummy.matrix);
     }
+    wallGroup.add(moundInst);
 
     // -----------------------------------------------------------------------
     // 5. Flying Impact Chips + Volumetric Cold Mist + Snow Flurries
@@ -947,8 +958,6 @@
     const hammerRoot = hammerGltf.scene;
     hammerRoot.traverse(obj => {
       if (obj.isMesh) {
-        obj.castShadow = true;
-        obj.receiveShadow = false;
         if (obj.geometry) disposables.geometries.push(obj.geometry);
         if (obj.material) {
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -980,6 +989,10 @@
     const targetHover = new THREE.Vector3(0.5, -0.15, 1.42);
     const prevHover = new THREE.Vector3(0.5, -0.15, 1.42);
     const velocity = new THREE.Vector2(0, 0);
+    const _tmpHitPt = new THREE.Vector3();
+    const _tmpVec3 = new THREE.Vector3();
+    const _tmpVec2 = new THREE.Vector2();
+    const _tmpNdc = new THREE.Vector2();
 
     function setPointerFromClient(clientX, clientY) {
       const rect = stage.getBoundingClientRect();
@@ -987,9 +1000,8 @@
       pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
       pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointerNdc, camera);
-      const hitPt = new THREE.Vector3();
-      if (raycaster.ray.intersectPlane(hoverPlane, hitPt)) {
-        targetHover.copy(hitPt);
+      if (raycaster.ray.intersectPlane(hoverPlane, _tmpHitPt)) {
+        targetHover.copy(_tmpHitPt);
       }
     }
 
@@ -1008,65 +1020,41 @@
     };
     window.addEventListener('resize', onResize);
 
-    // Hit State Machine & Physics World
+    // Hit State Machine
     let hits = 0;
     let lockUntil = 0;
     let freezeUntil = 0;
     let shakePower = 0;
     let flickerEnd = 0;
     let crackDirty = false;
-    let activeSwing = null; // { startPos, hitPoint, hitUV, hitLevel, t, fromBottom, impacted }
-    let shatterState = null; // { world, startTime, phase, flash }
-    let physicsWorld = null;
+    let activeSwing = null;
+    let shatterState = null;
+    const SHARD_FLOOR_Y = -1.96 - WALL_CENTER_Y;
 
-    async function activateVoronoiShatter(impactPt) {
+    function activateVoronoiShatter(impactPt) {
+      if (!shardsBuilt) buildVoronoiShards();
       coreWall.visible = false;
       crackMesh.visible = false;
       bubblesInst.visible = false;
-      sagBlocks.forEach(s => { s.mesh.visible = true; });
-
-      const CANNON = await ensureCannon();
-      if (disposed) return;
-
-      if (CANNON) {
-        physicsWorld = new CANNON.World({ gravity: new CANNON.Vec3(0, -11.5, 0) });
-        const groundBody = new CANNON.Body({ mass: 0, shape: new CANNON.Plane() });
-        groundBody.quaternion.setFromEuler(-Math.PI * 0.5, 0, 0);
-        groundBody.position.set(0, -1.96 - WALL_CENTER_Y, 0);
-        physicsWorld.addBody(groundBody);
-      }
+      fracInst.visible = false;
 
       shardMeshes.forEach((entry, idx) => {
         entry.mesh.visible = true;
         const dx = entry.mesh.position.x - impactPt.x;
         const dy = entry.mesh.position.y - (impactPt.y - WALL_CENTER_Y);
         const dist = Math.max(0.28, Math.hypot(dx, dy));
-        const blast = Math.max(2.6, 12.2 / (0.65 + dist));
+        const blast = Math.max(2.8, 11.8 / (0.65 + dist));
         const dirX = dx / dist + (Math.random() - 0.5) * 0.4;
-        const dirY = dy / dist + 0.42 + (Math.random() - 0.5) * 0.35;
-        // Blast some Voronoi chunks outward toward camera (+Z) and others away (-Z) for dramatic 3D shatter depth
+        const dirY = dy / dist + 0.45 + (Math.random() - 0.5) * 0.35;
         const zSign = idx % 3 === 0 ? 1.0 : -0.75;
         const dirZ = zSign * (0.55 + Math.random() * 0.75);
 
-        if (CANNON && physicsWorld) {
-          const halfExt = Math.max(0.12, entry.cell.radius * 0.65);
-          const body = new CANNON.Body({
-            mass: Math.max(0.6, entry.cell.radius * 4.5),
-            shape: new CANNON.Box(new CANNON.Vec3(halfExt, halfExt, entry.cell.depth * 0.35)),
-            position: new CANNON.Vec3(entry.mesh.position.x, entry.mesh.position.y, entry.mesh.position.z)
-          });
-          body.velocity.set(dirX * blast, dirY * blast * 0.85, dirZ * blast * 0.72);
-          body.angularVelocity.set((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10);
-          physicsWorld.addBody(body);
-          entry.body = body;
-        } else {
-          entry.vx = dirX * blast;
-          entry.vy = dirY * blast * 0.85;
-          entry.vz = dirZ * blast * 0.72;
-          entry.rx = (Math.random() - 0.5) * 9;
-          entry.ry = (Math.random() - 0.5) * 9;
-          entry.rz = (Math.random() - 0.5) * 9;
-        }
+        entry.vx = dirX * blast;
+        entry.vy = dirY * blast * 0.85;
+        entry.vz = dirZ * blast * 0.72;
+        entry.rx = (Math.random() - 0.5) * 9;
+        entry.ry = (Math.random() - 0.5) * 9;
+        entry.rz = (Math.random() - 0.5) * 9;
       });
 
       shatterState = {
@@ -1084,12 +1072,11 @@
       const now = performance.now();
 
       if (!reduceMotion) {
-        freezeUntil = now + 60; // 60ms impact hitstop freeze frame
+        freezeUntil = now + 55;
         shakePower = 0.055 + level * 0.042;
       }
 
       if (swing.hitUV) {
-        // Scale crack progression cleanly across 3 hits (1 -> branching star, 2 -> deep wide fractures)
         const crackScale = level === 1 ? 2 : (level === 2 ? 4 : 5);
         fractureOverlay.registerHit(swing.hitUV.x, swing.hitUV.y, crackScale, wallRng);
         fractureOverlay.redraw(now);
@@ -1103,9 +1090,10 @@
 
       if (level === 1) {
         flickerEnd = now + 450;
+        if (!shardsBuilt) buildVoronoiShards();
       } else if (level === 2) {
+        if (!shardsBuilt) buildVoronoiShards();
         flickerEnd = now + 850;
-        // Heavy breakage on Hit 2: pre-fractured Voronoi sections shift & drop while portal light beams stream through
         sagBlocks.forEach((blk, idx) => {
           blk.mesh.visible = true;
           blk.targetOffset.set((idx % 2 ? 0.10 : -0.09), -0.18 - (idx % 4) * 0.05, 0.14 + (idx % 3) * 0.04);
@@ -1140,16 +1128,13 @@
         ndcY = pick[1];
       }
 
-      raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+      raycaster.setFromCamera(_tmpNdc.set(ndcX, ndcY), camera);
       const intersects = raycaster.intersectObject(coreWall, false);
-      if (!intersects.length) return false; // Count ONLY when click lands on the wall!
+      if (!intersects.length) return false;
 
       const hit = intersects[0];
       hits = Math.min(3, hits + 1);
       lockUntil = hits >= 3 ? now + 5000 : now + (reduceMotion ? 160 : 440);
-
-      // Start pre-loading cannon-es silently on Hit 1 so Hit 3 shatter has zero wait
-      if (hits === 1) ensureCannon();
 
       const startPos = isTouch
         ? new THREE.Vector3(hit.point.x + 1.15, -1.95, 1.85)
@@ -1161,7 +1146,7 @@
         hitUV: hit.uv ? hit.uv.clone() : new THREE.Vector2(0.5, 0.5),
         hitLevel: hits,
         elapsed: 0,
-        duration: reduceMotion ? 0.05 : 0.30, // ~300ms wind-up + swing
+        duration: reduceMotion ? 0.05 : 0.28,
         fromBottom: isTouch,
         impacted: false
       };
@@ -1173,7 +1158,7 @@
     }
 
     // -----------------------------------------------------------------------
-    // 7. Render & Animation Loop
+    // 7. Render & Animation Loop (Zero-Allocation Per Frame)
     // -----------------------------------------------------------------------
     let rafId = 0;
     let lastTime = performance.now();
@@ -1183,7 +1168,6 @@
       if (disposed) return;
 
       if (now < freezeUntil) {
-        // Maintain 60ms impact hitstop freeze frame right on collision
         renderer.render(scene, camera);
         rafId = requestAnimationFrame(animate);
         return;
@@ -1195,13 +1179,11 @@
 
       skyMat.uniforms.uTime.value = t;
 
-      // Progressive crack animation (400ms growth from exact impact UV)
       if (crackDirty) {
         crackDirty = fractureOverlay.redraw(now);
         crackTex.needsUpdate = true;
       }
 
-      // Portal glow intensity & inner light flicker / gap beams across 3 hits
       let flickerBoost = 0;
       if (now < flickerEnd) {
         flickerBoost = (Math.sin(now * 0.055) * 0.5 + 0.5) * 26;
@@ -1209,57 +1191,53 @@
       const gapBoost = hits >= 2 ? 22 : (hits >= 1 ? 8 : 0);
       portalLight.intensity = 40 + gapBoost + flickerBoost + Math.sin(t * 1.8) * 3.5;
       portalSprite.material.opacity = Math.min(1.0, 0.84 + hits * 0.06 + (flickerBoost > 0 ? 0.1 : 0));
-      iceWallMat.emissiveIntensity = 0.24 + (flickerBoost > 0 ? 0.18 : 0) + (hits >= 2 ? 0.16 : 0);
+      iceWallMat.emissiveIntensity = 0.28 + (flickerBoost > 0 ? 0.18 : 0) + (hits >= 2 ? 0.16 : 0);
 
       beamMat.opacity = hits >= 2 ? (0.42 + Math.sin(t * 4) * 0.08) : 0;
 
-      // Update shifted/sagging pre-fractured chunks (Hit 2)
       if (!shatterState && hits >= 2) {
+        const sagLerp = 1 - Math.exp(-9 * rawDt);
+        const rotAlpha = Math.min(1, 9 * rawDt);
         for (let i = 0; i < sagBlocks.length; i++) {
           const blk = sagBlocks[i];
           if (!blk.mesh.visible) continue;
-          const tx = blk.homeX + blk.targetOffset.x;
-          const ty = blk.homeY + blk.targetOffset.y;
-          const tz = blk.targetOffset.z;
-          blk.mesh.position.lerp(new THREE.Vector3(tx, ty, tz), 1 - Math.exp(-9 * rawDt));
-          blk.mesh.rotation.x += (blk.targetRot.x - blk.mesh.rotation.x) * Math.min(1, 9 * rawDt);
-          blk.mesh.rotation.y += (blk.targetRot.y - blk.mesh.rotation.y) * Math.min(1, 9 * rawDt);
-          blk.mesh.rotation.z += (blk.targetRot.z - blk.mesh.rotation.z) * Math.min(1, 9 * rawDt);
+          _tmpVec3.set(
+            blk.homeX + blk.targetOffset.x,
+            blk.homeY + blk.targetOffset.y,
+            blk.targetOffset.z
+          );
+          blk.mesh.position.lerp(_tmpVec3, sagLerp);
+          blk.mesh.rotation.x += (blk.targetRot.x - blk.mesh.rotation.x) * rotAlpha;
+          blk.mesh.rotation.y += (blk.targetRot.y - blk.mesh.rotation.y) * rotAlpha;
+          blk.mesh.rotation.z += (blk.targetRot.z - blk.mesh.rotation.z) * rotAlpha;
         }
       }
 
-      // Hit 5: Slow-motion shatter (timeScale 0.3 for ~1.0s, then accelerate) + camera push-through
       if (shatterState) {
         const elapsedS = (now - shatterState.startTime) * 0.001;
-        const timeScale = reduceMotion ? 1.0 : (elapsedS < 1.0 ? 0.3 : Math.min(1.3, 0.3 + (elapsedS - 1.0) * 1.4));
+        const timeScale = reduceMotion ? 1.0 : (elapsedS < 0.85 ? 0.34 : Math.min(1.35, 0.34 + (elapsedS - 0.85) * 1.4));
         const physDt = rawDt * timeScale;
 
-        if (physicsWorld) {
-          physicsWorld.step(1 / 60, physDt, 3);
-          for (let i = 0; i < shardMeshes.length; i++) {
-            const s = shardMeshes[i];
-            if (s.body) {
-              s.mesh.position.set(s.body.position.x, s.body.position.y, s.body.position.z);
-              s.mesh.quaternion.set(s.body.quaternion.x, s.body.quaternion.y, s.body.quaternion.z, s.body.quaternion.w);
-            }
+        for (let i = 0; i < shardMeshes.length; i++) {
+          const s = shardMeshes[i];
+          s.vy -= 11.5 * physDt;
+          s.mesh.position.x += s.vx * physDt;
+          s.mesh.position.y += s.vy * physDt;
+          s.mesh.position.z += s.vz * physDt;
+          if (s.mesh.position.y < SHARD_FLOOR_Y) {
+            s.mesh.position.y = SHARD_FLOOR_Y;
+            if (s.vy < 0) s.vy = -s.vy * 0.32;
+            s.vx *= 0.82;
+            s.vz *= 0.82;
           }
-        } else {
-          for (let i = 0; i < shardMeshes.length; i++) {
-            const s = shardMeshes[i];
-            s.vy -= 11.5 * physDt;
-            s.mesh.position.x += s.vx * physDt;
-            s.mesh.position.y += s.vy * physDt;
-            s.mesh.position.z += s.vz * physDt;
-            s.mesh.rotation.x += s.rx * physDt;
-            s.mesh.rotation.y += s.ry * physDt;
-            s.mesh.rotation.z += s.rz * physDt;
-          }
+          s.mesh.rotation.x += s.rx * physDt;
+          s.mesh.rotation.y += s.ry * physDt;
+          s.mesh.rotation.z += s.rz * physDt;
         }
 
         shardMat.opacity = Math.max(0.0, 1.0 - Math.max(0, (elapsedS - 0.9) / 1.3));
         flashMat.opacity = Math.max(0, flashMat.opacity - rawDt * 1.25);
 
-        // Camera pushes smoothly through shattered opening toward glowing PGI portal
         if (!reduceMotion) {
           const pushU = Math.min(1, Math.max(0, (elapsedS - 0.35) / 1.25));
           const easePush = pushU * pushU * (3 - 2 * pushU);
@@ -1269,7 +1247,6 @@
         hammerRig.visible = false;
       }
 
-      // Update flying impact chips & snow dust
       for (let i = chipPool.length - 1; i >= 0; i--) {
         const c = chipPool[i];
         c.life -= rawDt * (c.isDust ? 0.95 : 1.1);
@@ -1292,7 +1269,6 @@
         }
       }
 
-      // Mist & Snow
       for (let i = 0; i < mistSprites.length; i++) {
         const m = mistSprites[i];
         m.sp.position.x = m.baseX + Math.sin(t * m.speed + m.phase) * 0.45;
@@ -1307,14 +1283,12 @@
         snowGeo.attributes.position.needsUpdate = true;
       }
 
-      // Hammer Wind-Up / Swing / Follow Loop
       if (activeSwing) {
         activeSwing.elapsed += rawDt;
         const p = Math.min(1, activeSwing.elapsed / activeSwing.duration);
         const strikeZ = activeSwing.hitPoint.z + 0.56;
 
         if (p < 0.42) {
-          // Ease-out wind-up back & high
           const wu = p / 0.42;
           const easeOut = 1 - (1 - wu) * (1 - wu);
           hammerRig.position.set(
@@ -1324,7 +1298,6 @@
           );
           hammerRig.rotation.set(easeOut * 0.62, -easeOut * 0.22, -easeOut * 0.28);
         } else {
-          // Ease-in power strike forward into the ice wall
           const su = (p - 0.42) / 0.58;
           const easeIn = su * su * su;
           hammerRig.position.set(
@@ -1351,7 +1324,7 @@
         hammerRig.position.lerp(targetHover, lerpAlpha);
         const vx = (hammerRig.position.x - prevHover.x) / rawDt;
         const vy = (hammerRig.position.y - prevHover.y) / rawDt;
-        velocity.lerp(new THREE.Vector2(vx, vy), 1 - Math.exp(-12 * rawDt));
+        velocity.lerp(_tmpVec2.set(vx, vy), 1 - Math.exp(-12 * rawDt));
 
         const tiltYaw = THREE.MathUtils.clamp(-velocity.x * 0.055, -0.42, 0.42);
         const tiltPitch = THREE.MathUtils.clamp(velocity.y * 0.045, -0.34, 0.34);
@@ -1359,7 +1332,6 @@
         hammerRig.rotation.set(tiltPitch + idleBreath, tiltYaw, THREE.MathUtils.clamp(-velocity.x * 0.035, -0.25, 0.25));
       }
 
-      // Camera shake decay
       if (shakePower > 0.001 && !reduceMotion) {
         camera.position.set(
           baseCamPos.x + (Math.random() - 0.5) * shakePower * 2,
@@ -1380,7 +1352,8 @@
     renderer.domElement.style.opacity = '1';
     onProgress(1);
     onReady();
-    loadHdriAsync();
+    // Pre-build Voronoi fracture chunks during idle time right after the first frame is visible
+    const shardTimer = setTimeout(buildVoronoiShards, 60);
     rafId = requestAnimationFrame(animate);
 
     return {
@@ -1392,14 +1365,11 @@
       dispose: function () {
         if (disposed) return;
         disposed = true;
+        clearTimeout(shardTimer);
         cancelAnimationFrame(rafId);
         window.removeEventListener('pointermove', onPointerMove);
         window.removeEventListener('resize', onResize);
         dracoLoader.dispose();
-        if (physicsWorld) {
-          shardMeshes.forEach(s => { if (s.body) try { physicsWorld.removeBody(s.body); } catch {} });
-          physicsWorld = null;
-        }
         disposables.geometries.forEach(g => { try { g.dispose(); } catch {} });
         disposables.materials.forEach(m => { try { m.dispose(); } catch {} });
         disposables.textures.forEach(tx => { try { tx.dispose(); } catch {} });
