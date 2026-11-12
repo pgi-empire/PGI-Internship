@@ -1,13 +1,17 @@
 import crypto from 'node:crypto';
 const BASE = 'https://api.razorpay.com/v1';
-const authH = () => 'Basic ' + Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64');
+const authH = () => {
+  const id = String(process.env.RAZORPAY_KEY_ID || '').trim();
+  const secret = String(process.env.RAZORPAY_KEY_SECRET || '').trim();
+  return 'Basic ' + Buffer.from(`${id}:${secret}`).toString('base64');
+};
 async function rz(path, opts = {}) {
   const r = await fetch(BASE + path, { ...opts, headers: { Authorization: authH(), 'Content-Type': 'application/json' } });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
     const desc = j.error?.description || 'Razorpay error';
     const message = r.status === 401
-      ? 'Razorpay gateway authentication failed: check RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in server/.env.'
+      ? 'Razorpay gateway authentication failed: verify RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET match your active Razorpay Live/Test key pair in server/.env or Render Environment.'
       : desc;
     throw Object.assign(new Error(message), { status: 502 });
   }

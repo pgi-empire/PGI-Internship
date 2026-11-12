@@ -6,7 +6,8 @@ import {
   TEST_COUPON_CODE,
   TEST_COUPON_PAISE,
   isTestCoupon,
-  isTestCouponEnabled
+  isTestCouponEnabled,
+  isTestCouponExplicitlyDisabled
 } from './logic.js';
 import {
   resolveCouponByCode,
@@ -231,7 +232,7 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
     const rawCode = String(req.body?.couponCode || '').trim().toUpperCase();
     let appliedCoupon = null;
     if (rawCode) {
-      if (rawCode === TEST_COUPON_CODE && !isTestCouponEnabled()) {
+      if (rawCode === TEST_COUPON_CODE && isTestCouponExplicitlyDisabled()) {
         throw fail(400, 'Invalid scholarship coupon code.');
       }
       const found = await resolveCouponByCode(db, rawCode);
@@ -239,7 +240,7 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
 
       const testCoupon = isTestCoupon(found);
       if (testCoupon) {
-        if (!isTestCouponEnabled()) {
+        if (isTestCouponExplicitlyDisabled() || (found._virtual && !isTestCouponEnabled())) {
           throw fail(400, 'Invalid scholarship coupon code.');
         }
         const st = couponState(found);
@@ -271,7 +272,9 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
     // Server-side authoritative pricing: never trust any amount sent from frontend
     let amount = appliedCoupon ? winterPayablePaise(appliedCoupon) : basePaise;
     if (isTestOrder) {
-      if (!isTestCouponEnabled()) throw fail(400, 'Invalid scholarship coupon code.');
+      if (isTestCouponExplicitlyDisabled() || (appliedCoupon?._virtual && !isTestCouponEnabled())) {
+        throw fail(400, 'Invalid scholarship coupon code.');
+      }
       amount = TEST_COUPON_PAISE;
     }
 
@@ -320,7 +323,7 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
     if (!order) {
       // Create Razorpay order via Razorpay API
       let rz = null;
-      if (process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) {
+      if (String(process.env.RAZORPAY_KEY_ID || '').trim() && String(process.env.RAZORPAY_KEY_SECRET || '').trim()) {
         rz = await createOrder({
           amount,
           receipt: 'c_' + String(coupon.id).slice(0, 30),
@@ -378,7 +381,7 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
       orderId: order.razorpay_order_id,
       amount: order.amount_paise,
       currency: 'INR',
-      keyId: process.env.RAZORPAY_KEY_ID || 'rzp_test_simulated',
+      keyId: String(process.env.RAZORPAY_KEY_ID || '').trim() || 'rzp_test_simulated',
       summary: {
         basePricePaise: basePaise,
         discountPercent: effectiveDiscountPercent,
@@ -540,8 +543,9 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
     }
 
     // Signature verification
-    if (process.env.RAZORPAY_KEY_SECRET) {
-      if (!sig || !verifySignature(oid, pid, sig, process.env.RAZORPAY_KEY_SECRET)) {
+    const rzSecret = String(process.env.RAZORPAY_KEY_SECRET || '').trim();
+    if (rzSecret) {
+      if (!sig || !verifySignature(oid, pid, sig, rzSecret)) {
         throw fail(400, 'Invalid payment signature. Verification failed.');
       }
     }

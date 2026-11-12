@@ -6,6 +6,7 @@ import {
   couponState,
   isTestCoupon,
   isTestCouponEnabled,
+  isTestCouponExplicitlyDisabled,
   winterPayablePaise
 } from './logic.js';
 
@@ -211,7 +212,7 @@ export function formatTestCouponMeta(c) {
   return {
     isTest: test,
     isReusable: test || Boolean(c?.is_reusable),
-    envEnabled: test ? isTestCouponEnabled() : true
+    envEnabled: test ? (!isTestCouponExplicitlyDisabled() && (!c?._virtual || isTestCouponEnabled())) : true
   };
 }
 
@@ -223,7 +224,7 @@ export async function validateCouponCode(db, { code, email }) {
   const normEmail = String(email || '').trim().toLowerCase();
   if (!normCode) return { valid: false, reason: 'Coupon code is required.' };
 
-  if (normCode === TEST_COUPON_CODE && !isTestCouponEnabled()) {
+  if (normCode === TEST_COUPON_CODE && isTestCouponExplicitlyDisabled()) {
     return { valid: false, reason: 'Invalid coupon code.' };
   }
 
@@ -231,7 +232,7 @@ export async function validateCouponCode(db, { code, email }) {
   if (!c) return { valid: false, reason: 'Invalid coupon code.' };
 
   const testCoupon = isTestCoupon(c);
-  if (testCoupon && !isTestCouponEnabled()) {
+  if (testCoupon && (isTestCouponExplicitlyDisabled() || (c._virtual && !isTestCouponEnabled()))) {
     return { valid: false, reason: 'Invalid coupon code.' };
   }
 

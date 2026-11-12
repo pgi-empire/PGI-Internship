@@ -318,7 +318,7 @@ test('test coupon end-to-end: env gating, server-only Rs 1 order, verify tamper 
   });
 
   try {
-    // 1. Rejected when ENABLE_TEST_COUPON is not "true"
+    // 1. Rejected when ENABLE_TEST_COUPON is "false", accepted when unset if active unexpired DB row exists
     process.env.ENABLE_TEST_COUPON = 'false';
     let r = await reqJson(srv, 'POST', '/api/coupons/validate', { code: 'PGITEST1', email: 'any@email.com' });
     assert.equal(r.status, 200);
@@ -326,6 +326,12 @@ test('test coupon end-to-end: env gating, server-only Rs 1 order, verify tamper 
 
     r = await reqJson(srv, 'POST', '/api/checkout/create', { courseId: 'course-web', couponCode: 'PGITEST1', amount: 1 });
     assert.equal(r.status, 400);
+
+    delete process.env.ENABLE_TEST_COUPON;
+    r = await reqJson(srv, 'POST', '/api/coupons/validate', { code: 'PGITEST1', email: 'any@email.com' });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.valid, true);
+    assert.equal(r.data.payablePaise, 100);
 
     // 2. Accepted when ENABLE_TEST_COUPON=true without assessment or email match, ignores client amount
     process.env.ENABLE_TEST_COUPON = 'true';

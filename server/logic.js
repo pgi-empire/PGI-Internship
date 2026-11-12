@@ -8,6 +8,11 @@ export function isTestCouponEnabled() {
   return String(process.env.ENABLE_TEST_COUPON || '').trim().toLowerCase() === 'true';
 }
 
+export function isTestCouponExplicitlyDisabled() {
+  const raw = String(process.env.ENABLE_TEST_COUPON || '').trim().toLowerCase();
+  return raw === 'false' || raw === '0' || raw === 'off';
+}
+
 export function isTestCoupon(c) {
   if (!c) return false;
   return Boolean(

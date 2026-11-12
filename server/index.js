@@ -9,7 +9,7 @@ import { createClient } from '@supabase/supabase-js';
 import { registerPayments } from './payments.js';
 import { registerStudentRoutes } from './student.js';
 import { batchTools } from './batches.js';
-import { tierFor, winterTierFor, winterPayablePaise, payablePaise, scorePercent, shuffle, pickQuestions, makeCouponCode, couponState, validateAnswer, BASE_PRICE_PAISE, WINTER_PRICE_PAISE, VIOLATION_TYPES, violationDecision, MAX_WARNINGS, STATUS_TEXT, ADVISORY_TYPES, MAX_SNAPSHOTS, ADVISORY_GAP_MS, cleanSnapshot, calculateAssessmentScore, canRequestExtension, parseDobCredentials, isTestCoupon, isTestCouponEnabled, TEST_COUPON_CODE, sharedSupportTickets, assessAssessmentDevice, normalizeClientDeviceSignals, sharedDevicePolicyState, resolvePublicBaseUrl } from './logic.js';
+import { tierFor, winterTierFor, winterPayablePaise, payablePaise, scorePercent, shuffle, pickQuestions, makeCouponCode, couponState, validateAnswer, BASE_PRICE_PAISE, WINTER_PRICE_PAISE, VIOLATION_TYPES, violationDecision, MAX_WARNINGS, STATUS_TEXT, ADVISORY_TYPES, MAX_SNAPSHOTS, ADVISORY_GAP_MS, cleanSnapshot, calculateAssessmentScore, canRequestExtension, parseDobCredentials, isTestCoupon, isTestCouponEnabled, isTestCouponExplicitlyDisabled, TEST_COUPON_CODE, sharedSupportTickets, assessAssessmentDevice, normalizeClientDeviceSignals, sharedDevicePolicyState, resolvePublicBaseUrl } from './logic.js';
 import { validateCouponCode } from './test-coupon.js';
 import { buildReportPDF, buildReportPNG, reportId, fmtDate } from './report.js';
 import { sendApplicationConfirmation, sendCouponEmail, sendContactInquiryEmail, sendAssessmentLinkEmail } from './email.js';
@@ -1057,7 +1057,7 @@ app.get('/api/assessment/payment-eligibility', auth, wrap(async (req, res) => {
 
   if (!completed) {
     let testCouponAvailable = false;
-    if (isTestCouponEnabled()) {
+    if (!isTestCouponExplicitlyDisabled()) {
       const tc = await validateCouponCode(db, { code: TEST_COUPON_CODE, email: '' });
       testCouponAvailable = Boolean(tc?.valid);
     }
