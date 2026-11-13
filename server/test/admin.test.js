@@ -466,3 +466,101 @@ test('DELETE /api/admin/students/:id removes only target student across tables a
     srv.close();
   }
 });
+
+test('POST /api/admin/coupons creates custom coupon with member limit, custom pricing, and expiration', async () => {
+  const tables = {
+    profiles: [{ id: 'adm-1', role: 'admin' }],
+    batches: [{ id: 'w26', name: 'Winter', status: 'active', slug: 'winter-2026' }],
+    scholarship_coupons: [],
+    admin_audit_logs: []
+  };
+
+  const fakeDb = {
+    auth: { admin: { listUsers: async () => ({ data: { users: [] }, error: null }) } },
+    from(table) {
+      const filters = [];
+      let op = 'select';
+      let payload = null;
+      const match = r => filters.every(([k, v, kind]) => {
+        if (kind === 'eq') return String(r[k] ?? '') === String(v ?? '');
+        return true;
+      });
+      const exec = () => {
+        const list = tables[table] || (tables[table] = []);
+        if (op === 'insert') {
+          const rows = Array.isArray(payload) ? payload : [payload];
+          const created = rows.map((r, i) => ({ id: 'cpn-' + (list.length + i + 1), ...r }));
+          list.push(...created);
+          return { data: created, error: null };
+        }
+        return { data: list.filter(match), error: null };
+      };
+      const q = {
+        select() { return q; },
+        insert(p) { op = 'insert'; payload = p; return q; },
+        eq(k, v) { filters.push([k, v, 'eq']); return q; },
+        neq(k, v) { filters.push([k, v, 'neq']); return q; },
+        or() { return q; },
+        order() { return q; },
+        limit() { return q; },
+        single() { const r = exec(); return Promise.resolve({ data: r.data[0] || null, error: null }); },
+        maybeSingle() { const r = exec(); return Promise.resolve({ data: r.data[0] || null, error: null }); },
+        then(res, rej) { return Promise.resolve(exec()).then(res, rej); }
+      };
+      return q;
+    }
+  };
+
+  const app = express();
+  app.use(express.json());
+  const fail = (status, message) => Object.assign(new Error(message), { status });
+  const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+  const auth = (req, _res, next) => {
+    req.user = { id: 'adm-1', email: 'admin@pgi.test', user_metadata: { role: 'admin' } };
+    next();
+  };
+
+  mountAdmin({ app, db: fakeDb, auth, wrap, fail });
+  app.use((err, _req, res, _next) => res.status(err.status || 500).json({ error: err.message }));
+
+  const srv = await new Promise(resolve => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+
+  try {
+    const addr = srv.address();
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    // 1. Create a 5-member coupon for ₹499
+    const createRes = await fetch(`${base}/api/admin/coupons`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code: 'SPECIAL50',
+        pricingType: 'fixed',
+        amountRupees: 499,
+        maxUses: 5,
+        expiresInHours: 48
+      })
+    });
+    assert.equal(createRes.status, 200);
+    const created = await createRes.json();
+    assert.equal(created.ok, true);
+    assert.equal(created.coupon.code, 'SPECIAL50');
+    assert.equal(created.coupon.payableRupees, 499);
+    assert.equal(created.coupon.maxUses, 5);
+    assert.equal(created.coupon.isReusable, true);
+
+    // 2. GET /coupons returns it with custom fields
+    const getRes = await fetch(`${base}/api/admin/coupons`);
+    assert.equal(getRes.status, 200);
+    const list = await getRes.json();
+    const found = list.find(c => c.code === 'SPECIAL50');
+    assert.ok(found);
+    assert.equal(found.maxUses, 5);
+    assert.equal(found.fixedPayablePaise, 49900);
+    assert.equal(found.status, 'active');
+  } finally {
+    srv.close();
+  }
+});

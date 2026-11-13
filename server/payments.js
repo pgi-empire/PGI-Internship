@@ -229,13 +229,38 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
       localEnrollments.set(userId, enr);
     }
 
-    // Mark normal single-use coupon as redeemed (never exhaust reusable test coupons)
+    // Mark normal single-use coupon as redeemed or increment usage count for reusable/limited coupons
     if (!testCoupon && !coupon._virtual) {
       try {
-        await db.from('scholarship_coupons')
-          .update({ status: 'redeemed', redeemed_at: new Date().toISOString(), course_id: course.id })
-          .eq('id', coupon.id)
-          .eq('status', 'active');
+        const nextTimesUsed = (Number(coupon.times_used) || 0) + 1;
+        const maxUses = Number(coupon.max_uses ?? (coupon.is_reusable ? Infinity : 1));
+        const shouldRedeem = !coupon.is_reusable && (maxUses <= 1 || nextTimesUsed >= maxUses);
+
+        const updatePayload = {
+          redeemed_at: new Date().toISOString(),
+          course_id: course.id
+        };
+        if (shouldRedeem) {
+          updatePayload.status = 'redeemed';
+        }
+        if (coupon.max_uses !== undefined || coupon.times_used !== undefined) {
+          updatePayload.times_used = nextTimesUsed;
+        }
+
+        const { error: updErr } = await db.from('scholarship_coupons')
+          .update(updatePayload)
+          .eq('id', coupon.id);
+
+        if (updErr) {
+          // Fallback if times_used column does not exist in DB table yet
+          await db.from('scholarship_coupons')
+            .update({
+              status: shouldRedeem ? 'redeemed' : 'active',
+              redeemed_at: new Date().toISOString(),
+              course_id: course.id
+            })
+            .eq('id', coupon.id);
+        }
       } catch {}
     }
 
@@ -296,8 +321,19 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
         }
       } else {
         const userEmail = String(req.user.email || '').toLowerCase();
-        if (found.user_id !== req.user.id && (!found.student_email || found.student_email.toLowerCase() !== userEmail)) {
+        if (found.user_id && found.user_id !== req.user.id && (!found.student_email || found.student_email.toLowerCase() !== userEmail)) {
           throw fail(403, 'This coupon belongs to a different candidate account.');
+        }
+        if (found.student_email && found.student_email.toLowerCase() !== userEmail) {
+          throw fail(403, 'This coupon is assigned to a different candidate email.');
+        }
+        const maxUses = Number(found.max_uses ?? (found.is_reusable ? Infinity : 1));
+        const timesUsed = Number(found.times_used ?? 0);
+        if (Number.isFinite(maxUses) && maxUses > 0 && timesUsed >= maxUses) {
+          throw fail(410, `This coupon has reached its maximum usage limit (${maxUses} member${maxUses > 1 ? 's' : ''}).`);
+        }
+        if (!found.is_reusable && found.status === 'redeemed') {
+          throw fail(410, 'Your scholarship coupon has already been redeemed.');
         }
         if (couponState(found) !== 'active') {
           throw fail(410, 'Your scholarship coupon has expired or was already used.');

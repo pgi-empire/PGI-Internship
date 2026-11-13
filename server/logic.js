@@ -47,15 +47,19 @@ export function winterTierFor(correct, total) {
 
 export function winterPayablePaise(coupon) {
   if (!coupon) return BASE_PRICE_PAISE; // ₹9,999 (999900 paise) default when no coupon is applied
+  const fixed = coupon.fixed_payable_paise ?? coupon.fixedPayablePaise;
+  if (fixed !== null && fixed !== undefined && Number.isFinite(Number(fixed))) {
+    return Math.max(0, Number(fixed));
+  }
   if (isTestCoupon(coupon)) {
-    const fixed = coupon.fixed_payable_paise ?? coupon.fixedPayablePaise;
-    return fixed !== null && fixed !== undefined && Number.isFinite(Number(fixed))
-      ? Number(fixed)
-      : TEST_COUPON_PAISE;
+    return TEST_COUPON_PAISE;
   }
   const disc = Number(coupon.discount_percent ?? coupon.discountPercent);
   if (disc === 90 || disc === 100) return 99900;
   if (disc === 88 || disc === 85) return 119900;
+  if (disc > 0 && disc < 100) {
+    return Math.max(0, Math.round(BASE_PRICE_PAISE * (1 - disc / 100)));
+  }
   return BASE_PRICE_PAISE;
 }
 

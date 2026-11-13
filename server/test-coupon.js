@@ -240,8 +240,14 @@ export async function validateCouponCode(db, { code, email }) {
     return { valid: false, reason: 'This coupon has been disabled.', state: c.status };
   }
 
-  if (!testCoupon && c.status === 'redeemed') {
+  if (!testCoupon && !c.is_reusable && c.status === 'redeemed') {
     return { valid: false, reason: 'Coupon has already been redeemed.', state: 'redeemed' };
+  }
+
+  const maxUses = Number(c.max_uses ?? (c.is_reusable ? Infinity : 1));
+  const timesUsed = Number(c.times_used ?? 0);
+  if (Number.isFinite(maxUses) && maxUses > 0 && timesUsed >= maxUses) {
+    return { valid: false, reason: `This coupon has reached its maximum usage limit (${maxUses} member${maxUses > 1 ? 's' : ''}).`, state: 'limit_reached' };
   }
 
   const state = couponState(c);
@@ -250,7 +256,7 @@ export async function validateCouponCode(db, { code, email }) {
       valid: false,
       reason: testCoupon
         ? 'Test coupon PGITEST1 has expired (24-hour validity elapsed).'
-        : 'Coupon expired. Valid for exactly 24 hours.',
+        : 'Coupon expired. Validity period has elapsed.',
       state: 'expired',
       canExtend: canRequestExtension(c, 2),
       extensionCount: Number(c.extension_count) || 0
@@ -265,7 +271,7 @@ export async function validateCouponCode(db, { code, email }) {
   const rawDisc = Number(c.discount_percent);
   const discountPercent = testCoupon
     ? 99
-    : (rawDisc === 85 ? 88 : (rawDisc === 100 ? 90 : rawDisc));
+    : (rawDisc === 85 ? 88 : (rawDisc === 100 ? 90 : (rawDisc || Math.round((1 - payAmt / BASE_PRICE_PAISE) * 100))));
 
   return {
     valid: true,

@@ -1,4 +1,6 @@
+import crypto from 'node:crypto';
 import {
+  BASE_PRICE_PAISE,
   SYLLABUS_TRACKS,
   VIOLATION_LABELS,
   TEST_COUPON_CODE,
@@ -1224,20 +1226,145 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
         resolvedStatus = 'expired';
       }
 
+      const maxUses = c.max_uses !== undefined && c.max_uses !== null ? Number(c.max_uses) : (c.is_reusable ? null : 1);
+      const timesUsed = Number(c.times_used || 0);
+      if (resolvedStatus === 'active' && maxUses !== null && timesUsed >= maxUses) {
+        resolvedStatus = 'redeemed';
+      }
+
       return {
         id: c.id,
         code: c.code,
-        name: meta.isTest ? 'System Test Coupon' : (by[c.user_id]?.full_name || 'Candidate'),
-        email: meta.isTest ? 'All Accounts (Reusable)' : (em[c.user_id] || c.student_email || ''),
+        name: meta.isTest ? 'System Test Coupon' : (by[c.user_id]?.full_name || (c.student_email ? 'Assigned Candidate' : 'Open Voucher')),
+        email: meta.isTest ? 'All Accounts (Reusable)' : (em[c.user_id] || c.student_email || 'Any Member'),
         discount: c.discount_percent,
         score: c.score_percent,
         issued: c.issued_at,
         expires: c.expires_at || null,
         status: resolvedStatus,
         redeemed: c.redeemed_at || null,
+        fixedPayablePaise: c.fixed_payable_paise ?? null,
+        maxUses,
+        timesUsed,
+        isReusable: Boolean(c.is_reusable) || (maxUses === null || maxUses > 1),
         ...meta
       };
     }));
+  });
+
+  // Create custom scholarship voucher / coupon
+  A('post', '/coupons', async (req, res) => {
+    const B = await scope(req);
+    const body = req.body || {};
+
+    let code = String(body.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    if (!code) {
+      code = 'WIN-' + crypto.randomBytes(3).toString('hex').toUpperCase();
+    }
+    if (code.length < 3 || code.length > 32) {
+      throw fail(400, 'Coupon code must be between 3 and 32 alphanumeric characters.');
+    }
+
+    const existing = await resolveCouponByCode(db, code);
+    if (existing && existing.status !== 'revoked' && existing.status !== 'disabled') {
+      throw fail(409, `Coupon code "${code}" already exists.`);
+    }
+
+    // Usage limits: how many members can use this coupon
+    const isUnlimited = body.unlimited === true || body.maxUses === null || body.maxUses === 0 || String(body.maxUses).toLowerCase() === 'unlimited';
+    let maxUses = null;
+    if (!isUnlimited) {
+      const parsedUses = parseInt(body.maxUses, 10);
+      maxUses = Number.isFinite(parsedUses) && parsedUses > 0 ? parsedUses : 1;
+    }
+    const isReusable = isUnlimited || (maxUses !== null && maxUses > 1);
+
+    // Pricing / Discount: how much they pay or discount
+    let fixedPayablePaise = null;
+    let discountPercent = 90;
+
+    if (body.pricingType === 'fixed' || (body.amountRupees !== undefined && body.pricingType !== 'discount')) {
+      const rupees = Math.max(0, Math.round(Number(body.amountRupees ?? 999)));
+      fixedPayablePaise = rupees * 100;
+      discountPercent = Math.max(0, Math.min(100, Math.round((1 - fixedPayablePaise / BASE_PRICE_PAISE) * 100)));
+    } else {
+      discountPercent = Math.max(0, Math.min(100, Math.round(Number(body.discountPercent || 90))));
+      if (discountPercent === 90 || discountPercent === 100) fixedPayablePaise = 99900;
+      else if (discountPercent === 88 || discountPercent === 85) fixedPayablePaise = 119900;
+      else fixedPayablePaise = Math.max(0, Math.round(BASE_PRICE_PAISE * (1 - discountPercent / 100)));
+    }
+
+    // Expiry: when they expire
+    let expiresAt = null;
+    if (body.neverExpires === true || String(body.expiresInHours).toLowerCase() === 'never') {
+      expiresAt = null;
+    } else if (body.expiresAt) {
+      expiresAt = new Date(body.expiresAt).toISOString();
+    } else {
+      const hours = Math.max(1, Number(body.expiresInHours || 24));
+      expiresAt = new Date(Date.now() + hours * 3600e3).toISOString();
+    }
+
+    const studentEmail = body.studentEmail ? String(body.studentEmail).trim().toLowerCase() : null;
+    const batchId = body.batchId || B?.id || null;
+
+    const row = {
+      code,
+      discount_percent: discountPercent,
+      fixed_payable_paise: fixedPayablePaise,
+      is_reusable: isReusable,
+      status: 'active',
+      issued_at: new Date().toISOString(),
+      expires_at: expiresAt,
+      student_email: studentEmail,
+      batch_id: batchId,
+      score_percent: 100
+    };
+
+    if (maxUses !== null) row.max_uses = maxUses;
+    row.times_used = 0;
+
+    let saved = null;
+    try {
+      const { data, error } = await db.from('scholarship_coupons').insert([row]).select().maybeSingle();
+      if (error) {
+        // Fallback without max_uses / times_used if columns not yet present in Supabase table
+        const stripped = { ...row };
+        delete stripped.max_uses;
+        delete stripped.times_used;
+        const { data: retryData, error: retryErr } = await db.from('scholarship_coupons').insert([stripped]).select().maybeSingle();
+        if (retryErr) throw retryErr;
+        saved = retryData || stripped;
+      } else {
+        saved = data || row;
+      }
+    } catch (err) {
+      throw fail(500, err.message || 'Failed to save coupon to database.');
+    }
+
+    await logAudit(req, 'CREATE_COUPON', 'coupon', code, {
+      code,
+      discountPercent,
+      fixedPayablePaise,
+      maxUses,
+      isReusable,
+      expiresAt,
+      studentEmail
+    });
+
+    res.json({
+      ok: true,
+      coupon: {
+        id: saved?.id,
+        code,
+        discountPercent,
+        payableRupees: fixedPayablePaise !== null ? (fixedPayablePaise / 100) : 999,
+        maxUses,
+        isReusable,
+        expiresAt,
+        studentEmail
+      }
+    });
   });
 
   A('post', '/coupons/:code/reissue', async (req, res) => {

@@ -4289,10 +4289,17 @@ async function loadSettingsView() {
         <select id="f-coup-status" class="f-ctrl" onchange="renderCouponsTable()">
           <option value="">All Coupon Statuses</option>
           <option value="active">Active</option>
-          <option value="used">Used</option>
+          <option value="used">Used / Redeemed</option>
           <option value="expired">Expired</option>
           <option value="revoked">Revoked</option>
         </select>
+        <button type="button" class="btn btn-green btn-sm" onclick="openCreateCouponModal()" style="display:inline-flex;align-items:center;gap:6px;font-weight:700;white-space:nowrap;margin-left:auto;">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          Create Coupon
+        </button>
       </div>
       <div class="table-wrap">
         <table class="data-table">
@@ -4694,7 +4701,11 @@ function renderCouponsTable() {
   const st = ($('f-coup-status')?.value || '').toLowerCase();
 
   const list = cacheCoupons.map((c, idx) => ({ c, idx })).filter(({ c }) => {
-    if (st && String(c.status || '').toLowerCase() !== st) return false;
+    if (st) {
+      const cSt = String(c.status || '').toLowerCase();
+      if (st === 'used' && cSt !== 'used' && cSt !== 'redeemed') return false;
+      if (st !== 'used' && cSt !== st) return false;
+    }
     if (q) {
       const hay = [c.code, c.email, c.name, c.holderEmail].filter(Boolean).join(' ').toLowerCase();
       if (!hay.includes(q)) return false;
@@ -4709,28 +4720,309 @@ function renderCouponsTable() {
 
   tbody.innerHTML = list.map(({ c, idx }) => {
     const disc = Number(c.discount ?? c.discount_percent ?? 90);
-    const fee = c.isTest || disc >= 99
-      ? '₹1 Test Voucher'
-      : (disc <= 88 ? '₹1,199 (88% Off)' : '₹999 (90% Off)');
+    const fixedPaise = Number(c.fixedPayablePaise ?? c.fixed_payable_paise);
+    let fee = '';
+    if (Number.isFinite(fixedPaise)) {
+      if (fixedPaise === 0) fee = '₹0 Free Fellowship';
+      else if (fixedPaise === 100) fee = '₹1 Test Voucher';
+      else fee = `₹${Math.round(fixedPaise / 100)} (${disc}% Off)`;
+    } else {
+      fee = c.isTest || disc >= 99
+        ? '₹1 Test Voucher'
+        : (disc <= 88 ? '₹1,199 (88% Off)' : '₹999 (90% Off)');
+    }
+
     const exp = c.expires || c.expires_at;
+    const maxUses = c.maxUses !== undefined && c.maxUses !== null ? Number(c.maxUses) : null;
+    const timesUsed = Number(c.timesUsed ?? c.times_used ?? 0);
+    let usageBadge = '';
+    if (c.isReusable || c.isTest || maxUses === null || maxUses === 0) {
+      usageBadge = `<div style="margin-top:3px;">${pillBadge(timesUsed > 0 ? `${timesUsed} used · Reusable` : 'Reusable', 'blue')}</div>`;
+    } else if (maxUses > 1) {
+      const isFull = timesUsed >= maxUses;
+      usageBadge = `<div style="margin-top:3px;">${pillBadge(`${timesUsed} / ${maxUses} Used`, isFull ? 'yellow' : 'blue')}</div>`;
+    }
+
+    const isCustomOrTest = c.isTest || !c.user_id;
+
     return `
       <tr>
         <td>
-          <strong style="font-family:'JetBrains Mono',monospace;color:var(--adm-green);">${escHtml(c.code)}</strong>
-          ${c.isReusable ? `<div>${pillBadge('Reusable', 'blue')}</div>` : ''}
+          <strong style="font-family:'JetBrains Mono',monospace;color:var(--adm-green);font-size:0.92rem;">${escHtml(c.code)}</strong>
+          ${usageBadge}
         </td>
-        <td><strong>${escHtml(c.name || c.holderName || 'Candidate')}</strong><br><span style="font-size:0.86rem;color:var(--adm-muted);">${escHtml(c.email || c.holderEmail || '')}</span></td>
+        <td>
+          <strong>${escHtml(c.name || c.holderName || 'Open Voucher')}</strong><br>
+          <span style="font-size:0.86rem;color:var(--adm-muted);">${escHtml(c.email || c.holderEmail || 'Any Member')}</span>
+        </td>
         <td>${pillBadge(fee, c.isTest ? 'yellow' : 'blue')}</td>
         <td>${pillBadge(c.status || 'active')}<br><span style="font-size:0.84rem;color:var(--adm-muted);">${exp ? 'Exp: ' + fmtDate(exp, true) : 'No fixed expiry'}</span></td>
         <td>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button type="button" class="btn btn-outline btn-sm" onclick="couponAction(${idx}, 'reissue')">+24h</button>
             ${c.isTest ? `<button type="button" class="btn btn-outline btn-sm" onclick="couponAction(${idx}, 'toggle')">${c.status === 'active' ? 'Disable' : 'Enable'}</button>` : ''}
-            ${!c.isTest ? `<button type="button" class="btn btn-danger btn-sm" onclick="couponAction(${idx}, 'revoke')">Revoke</button>` : `<button type="button" class="btn btn-danger btn-sm" onclick="deleteCoupon(${idx})">Delete</button>`}
+            <button type="button" class="btn btn-danger btn-sm" onclick="couponAction(${idx}, 'revoke')">Revoke</button>
+            ${isCustomOrTest ? `<button type="button" class="btn btn-danger btn-sm" onclick="deleteCoupon(${idx})">Delete</button>` : ''}
           </div>
         </td>
       </tr>`;
   }).join('');
+}
+
+function openCreateCouponModal() {
+  const randCode = 'WIN-' + Math.random().toString(36).substring(2, 8).toUpperCase();
+  openModal(`
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+      <div>
+        <span class="adm-hero-pill">VOUCHER MANAGEMENT</span>
+        <h3 style="margin:4px 0 0;font-family:'Space Grotesk',sans-serif;font-size:1.18rem;">Create Scholarship Coupon</h3>
+        <p style="margin:2px 0 0;font-size:0.84rem;color:var(--adm-muted);">Generate a promotional voucher with custom payable fee, member limit, and expiration.</p>
+      </div>
+      <button type="button" class="btn btn-outline btn-sm" onclick="closeModal()">Close</button>
+    </div>
+
+    <form id="create-coupon-form" onsubmit="event.preventDefault(); submitCreateCoupon();">
+      <!-- 1. Coupon Code -->
+      <div class="f-group" style="margin-bottom:14px;">
+        <label for="cpn-code" style="display:flex;justify-content:space-between;align-items:center;font-weight:600;font-size:0.86rem;margin-bottom:5px;">
+          <span>Coupon Code <strong style="color:var(--adm-red);">*</strong></span>
+          <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:0.75rem;" onclick="$('cpn-code').value='WIN-'+Math.random().toString(36).substring(2,8).toUpperCase(); updateCouponPreview();">⚡ Generate Code</button>
+        </label>
+        <input id="cpn-code" class="f-ctrl" type="text" value="${randCode}" required style="font-family:'JetBrains Mono',monospace;font-weight:700;text-transform:uppercase;letter-spacing:1px;" oninput="this.value=this.value.toUpperCase(); updateCouponPreview();">
+        <small style="color:var(--adm-muted);font-size:0.76rem;">Unique code candidates enter at checkout (e.g. WIN-XXXXXX or custom code like WINTER50)</small>
+      </div>
+
+      <!-- 2. Pay / Discount Amount -->
+      <div class="f-group" style="margin-bottom:14px;background:#F8FAFC;border:1px solid var(--adm-line);border-radius:10px;padding:12px;">
+        <label style="font-weight:700;font-size:0.88rem;color:var(--adm-navy);display:block;margin-bottom:8px;">How much should the candidate pay / discount?</label>
+        <div style="display:flex;gap:16px;margin-bottom:10px;">
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.84rem;font-weight:600;cursor:pointer;">
+            <input type="radio" name="cpn-price-mode" value="fixed" checked onchange="toggleCouponPricingMode()">
+            Fixed Fee to Pay (₹)
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.84rem;font-weight:600;cursor:pointer;">
+            <input type="radio" name="cpn-price-mode" value="discount" onchange="toggleCouponPricingMode()">
+            Discount Percentage (%)
+          </label>
+        </div>
+
+        <div id="cpn-fixed-wrap">
+          <div style="display:flex;gap:8px;align-items:center;">
+            <span style="font-weight:700;font-size:1.1rem;color:var(--adm-navy);">₹</span>
+            <input id="cpn-amount" class="f-ctrl" type="number" min="0" max="9999" step="1" value="999" style="font-size:1rem;font-weight:700;" oninput="updateCouponPreview()">
+          </div>
+          <!-- Quick Presets -->
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+            <button type="button" class="btn btn-outline btn-sm" style="font-size:0.75rem;padding:3px 8px;" onclick="$('cpn-amount').value=999; updateCouponPreview();">₹999 (90% Off)</button>
+            <button type="button" class="btn btn-outline btn-sm" style="font-size:0.75rem;padding:3px 8px;" onclick="$('cpn-amount').value=499; updateCouponPreview();">₹499 (95% Off)</button>
+            <button type="button" class="btn btn-outline btn-sm" style="font-size:0.75rem;padding:3px 8px;" onclick="$('cpn-amount').value=1199; updateCouponPreview();">₹1,199 (88% Off)</button>
+            <button type="button" class="btn btn-outline btn-sm" style="font-size:0.75rem;padding:3px 8px;" onclick="$('cpn-amount').value=0; updateCouponPreview();">₹0 (Free Fellowship)</button>
+            <button type="button" class="btn btn-outline btn-sm" style="font-size:0.75rem;padding:3px 8px;" onclick="$('cpn-amount').value=1; updateCouponPreview();">₹1 (Test)</button>
+          </div>
+        </div>
+
+        <div id="cpn-discount-wrap" class="hidden">
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input id="cpn-percent" class="f-ctrl" type="number" min="1" max="100" step="1" value="90" style="font-size:1rem;font-weight:700;" oninput="updateCouponPreview()">
+            <span style="font-weight:700;font-size:1.1rem;color:var(--adm-navy);">%</span>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+            <button type="button" class="btn btn-outline btn-sm" style="font-size:0.75rem;padding:3px 8px;" onclick="$('cpn-percent').value=90; updateCouponPreview();">90% (Pay ₹999)</button>
+            <button type="button" class="btn btn-outline btn-sm" style="font-size:0.75rem;padding:3px 8px;" onclick="$('cpn-percent').value=88; updateCouponPreview();">88% (Pay ₹1,199)</button>
+            <button type="button" class="btn btn-outline btn-sm" style="font-size:0.75rem;padding:3px 8px;" onclick="$('cpn-percent').value=50; updateCouponPreview();">50% Half Fee</button>
+            <button type="button" class="btn btn-outline btn-sm" style="font-size:0.75rem;padding:3px 8px;" onclick="$('cpn-percent').value=100; updateCouponPreview();">100% Full Grant</button>
+          </div>
+        </div>
+
+        <!-- Live Calculation Preview -->
+        <div id="cpn-calc-preview" style="margin-top:10px;padding:8px 12px;background:#fff;border:1px dashed var(--adm-green);border-radius:8px;font-size:0.84rem;color:var(--adm-green);font-weight:700;">
+          Candidate will pay: ₹999 · Platform Subsidy: ₹9,000 (90% OFF)
+        </div>
+      </div>
+
+      <!-- 3. Usage Limit: How much member use the coupon -->
+      <div class="f-group" style="margin-bottom:14px;">
+        <label style="font-weight:600;font-size:0.86rem;display:block;margin-bottom:5px;">How many members can use this coupon?</label>
+        <div style="display:flex;gap:14px;align-items:center;margin-bottom:8px;flex-wrap:wrap;">
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.84rem;cursor:pointer;">
+            <input type="radio" name="cpn-usage-type" value="single" checked onchange="toggleCouponUsageType()">
+            1 Member (Single Use)
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.84rem;cursor:pointer;">
+            <input type="radio" name="cpn-usage-type" value="limit" onchange="toggleCouponUsageType()">
+            Multiple Members (Set Limit)
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.84rem;cursor:pointer;">
+            <input type="radio" name="cpn-usage-type" value="unlimited" onchange="toggleCouponUsageType()">
+            Unlimited Members (Reusable)
+          </label>
+        </div>
+
+        <div id="cpn-limit-wrap" class="hidden" style="margin-top:6px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <input id="cpn-max-uses" class="f-ctrl" type="number" min="2" max="10000" value="10" style="max-width:140px;font-weight:700;">
+            <span style="font-size:0.84rem;color:var(--adm-muted);">members can redeem this code</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. Expiry: When does it expire? -->
+      <div class="f-group" style="margin-bottom:14px;">
+        <label for="cpn-expiry-preset" style="font-weight:600;font-size:0.86rem;display:block;margin-bottom:5px;">When does this coupon expire?</label>
+        <select id="cpn-expiry-preset" class="f-ctrl" onchange="toggleCouponExpiryCustom(this.value)">
+          <option value="24" selected>24 Hours (1 Day — Standard)</option>
+          <option value="48">48 Hours (2 Days)</option>
+          <option value="72">72 Hours (3 Days)</option>
+          <option value="168">7 Days (1 Week)</option>
+          <option value="720">30 Days (1 Month)</option>
+          <option value="custom">Custom Date &amp; Time...</option>
+          <option value="never">No Expiration (Never Expire)</option>
+        </select>
+        <div id="cpn-custom-expiry-wrap" class="hidden" style="margin-top:8px;">
+          <input id="cpn-custom-expiry" class="f-ctrl" type="datetime-local">
+        </div>
+      </div>
+
+      <!-- 5. Specific Candidate Binding (Optional) -->
+      <div class="f-group" style="margin-bottom:16px;">
+        <label for="cpn-student-email" style="font-weight:600;font-size:0.86rem;display:block;margin-bottom:5px;">
+          Restrict to Candidate Email <span style="font-weight:400;color:var(--adm-muted);">(Optional)</span>
+        </label>
+        <input id="cpn-student-email" class="f-ctrl" type="email" placeholder="Leave empty for anyone to use, or enter candidate@email.com">
+      </div>
+
+      <!-- Actions -->
+      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px;border-top:1px solid var(--adm-line);padding-top:14px;">
+        <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
+        <button type="submit" id="btn-save-coupon" class="btn btn-green" style="font-weight:700;">Create &amp; Activate Coupon</button>
+      </div>
+    </form>
+  `);
+  updateCouponPreview();
+}
+
+function toggleCouponPricingMode() {
+  const mode = document.querySelector('input[name="cpn-price-mode"]:checked')?.value || 'fixed';
+  const fixedWrap = $('cpn-fixed-wrap');
+  const discWrap = $('cpn-discount-wrap');
+  if (fixedWrap && discWrap) {
+    fixedWrap.classList.toggle('hidden', mode !== 'fixed');
+    discWrap.classList.toggle('hidden', mode !== 'discount');
+  }
+  updateCouponPreview();
+}
+
+function toggleCouponUsageType() {
+  const type = document.querySelector('input[name="cpn-usage-type"]:checked')?.value || 'single';
+  const limitWrap = $('cpn-limit-wrap');
+  if (limitWrap) {
+    limitWrap.classList.toggle('hidden', type !== 'limit');
+  }
+}
+
+function toggleCouponExpiryCustom(val) {
+  const customWrap = $('cpn-custom-expiry-wrap');
+  if (customWrap) {
+    customWrap.classList.toggle('hidden', val !== 'custom');
+  }
+}
+
+function updateCouponPreview() {
+  const preview = $('cpn-calc-preview');
+  if (!preview) return;
+  const mode = document.querySelector('input[name="cpn-price-mode"]:checked')?.value || 'fixed';
+  const basePrice = 9999;
+  let payRupees = 999;
+  let discPct = 90;
+
+  if (mode === 'fixed') {
+    payRupees = Math.max(0, Number($('cpn-amount')?.value ?? 999));
+    discPct = Math.max(0, Math.min(100, Math.round((1 - payRupees / basePrice) * 100)));
+  } else {
+    discPct = Math.max(0, Math.min(100, Number($('cpn-percent')?.value ?? 90)));
+    payRupees = Math.max(0, Math.round(basePrice * (1 - discPct / 100)));
+  }
+
+  const subsidyRupees = Math.max(0, basePrice - payRupees);
+  preview.innerHTML = `Candidate will pay: <strong>₹${payRupees.toLocaleString('en-IN')}</strong> · Platform Subsidy: ₹${subsidyRupees.toLocaleString('en-IN')} (<strong>${discPct}% OFF</strong>)`;
+}
+
+async function submitCreateCoupon() {
+  const code = String($('cpn-code')?.value || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  if (!code) {
+    showToast('Please enter or generate a coupon code.', true);
+    return;
+  }
+
+  const mode = document.querySelector('input[name="cpn-price-mode"]:checked')?.value || 'fixed';
+  const amountRupees = mode === 'fixed' ? Number($('cpn-amount')?.value ?? 999) : undefined;
+  const discountPercent = mode === 'discount' ? Number($('cpn-percent')?.value ?? 90) : undefined;
+
+  const usageType = document.querySelector('input[name="cpn-usage-type"]:checked')?.value || 'single';
+  let maxUses = 1;
+  let unlimited = false;
+  if (usageType === 'unlimited') {
+    unlimited = true;
+    maxUses = null;
+  } else if (usageType === 'limit') {
+    maxUses = Math.max(2, parseInt($('cpn-max-uses')?.value || '10', 10));
+  } else {
+    maxUses = 1;
+  }
+
+  const expiryPreset = $('cpn-expiry-preset')?.value || '24';
+  let expiresInHours = 24;
+  let expiresAt = null;
+  let neverExpires = false;
+
+  if (expiryPreset === 'never') {
+    neverExpires = true;
+  } else if (expiryPreset === 'custom') {
+    const customVal = $('cpn-custom-expiry')?.value;
+    if (!customVal) {
+      showToast('Please select a custom expiration date and time.', true);
+      return;
+    }
+    expiresAt = new Date(customVal).toISOString();
+  } else {
+    expiresInHours = Number(expiryPreset) || 24;
+  }
+
+  const studentEmail = ($('cpn-student-email')?.value || '').trim().toLowerCase() || null;
+
+  const btn = $('btn-save-coupon');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Creating Coupon…';
+  }
+
+  try {
+    const res = await api('/api/admin/coupons', {
+      method: 'POST',
+      body: JSON.stringify({
+        code,
+        pricingType: mode,
+        amountRupees,
+        discountPercent,
+        maxUses,
+        unlimited,
+        expiresInHours,
+        expiresAt,
+        neverExpires,
+        studentEmail
+      })
+    });
+
+    closeModal();
+    showToast(`✓ Coupon ${res.coupon?.code || code} created and active!`);
+    await loadSettingsView();
+  } catch (err) {
+    showToast(err.message || 'Failed to create coupon.', true);
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Create & Activate Coupon';
+    }
+  }
 }
 
 async function couponAction(idx, action) {
