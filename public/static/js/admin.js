@@ -861,13 +861,13 @@ function renderStudentsTable() {
                ${s.coupon ? `<div style="font-family:'JetBrains Mono',monospace;font-size:0.82rem;color:var(--adm-blue);margin-top:2px;">${escHtml(s.coupon)}</div>` : ''}`}
         </td>
         <td>
-          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            <select class="adm-seg-select" style="padding:5px 7px;font-size:0.84rem;" aria-label="Status for ${escHtml(s.name)}" onchange="updateStudentStatus(${idx}, this.value)">
+          <div class="adm-row-actions">
+            <select class="adm-seg-select" aria-label="Status for ${escHtml(s.name)}" onchange="updateStudentStatus(${idx}, this.value)">
               ${statusOpts}
             </select>
             <button type="button" class="btn btn-outline btn-sm" onclick="openStudentModal(${idx})">Manage</button>
             ${s.studentId ? `<button type="button" class="btn btn-green btn-sm" onclick="jumpToStudentAttendance(${idx})">Log Att.</button>` : ''}
-            <button type="button" class="btn btn-danger btn-sm" onclick="openRemoveStudentModal(${idx})" title="Remove this student permanently">Remove</button>
+            <button type="button" class="btn btn-danger btn-sm${s.studentId ? '' : ' adm-act-span2'}" onclick="openRemoveStudentModal(${idx})" title="Remove this student permanently">Remove</button>
           </div>
         </td>
       </tr>`;
