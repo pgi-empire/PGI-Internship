@@ -1418,8 +1418,7 @@ async function loadAssessments() {
 
   const flaggedAttempts = cacheAttempts
     .map((a, idx) => ({ a, idx }))
-    .filter(({ a }) => Number(a.strikes || 0) > 0 || Number(a.violationEvents || 0) > 0)
-    .slice(0, 3);
+    .filter(({ a }) => Number(a.strikes || 0) > 0 || Number(a.violationEvents || 0) > 0);
 
   const durMins = Math.max(1, Math.round(Number(cacheSettings.duration_seconds ?? 1200) / 60));
 
@@ -1520,10 +1519,10 @@ async function loadAssessments() {
       <section class="adm-panel">
         <div class="adm-panel-head">
           <h3>Active Integrity Alerts</h3>
-          ${pillBadge('PRIORITY', flaggedAttempts.length ? 'red' : 'gray')}
+          ${pillBadge(flaggedAttempts.length ? `${flaggedAttempts.length} PRIORITY` : 'CLEAN', flaggedAttempts.length ? 'red' : 'gray')}
         </div>
         ${flaggedAttempts.length ? `
-          <div style="display:grid;gap:10px;">
+          <div style="display:grid;gap:10px;max-height:300px;overflow-y:auto;padding-right:4px;">
             ${flaggedAttempts.map(({ a, idx }) => `
               <div style="background:#F8FAFC;border:1px solid var(--adm-line);border-radius:10px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
                 <div style="min-width:0;">
