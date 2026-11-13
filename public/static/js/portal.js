@@ -825,8 +825,12 @@
       }
     } catch (err) {
       if ($('pv-face-badge')) $('pv-face-badge').textContent = 'Unavailable';
+      const isGpuOrWebgl = /activeTexture|webgl|gpu|context/i.test(err?.message || '');
+      const advice = isGpuOrWebgl
+        ? 'WebGL graphics error (' + err.message + '). If using Brave, disable Shields for this site, or use Chrome/Edge.'
+        : 'Face verification failed (' + err.message + '). Check connection and retry.';
       msg('face-msg', cfg.requireCamera
-        ? 'Face verification failed (' + err.message + '). Check connection and retry.'
+        ? advice
         : 'Face verification unavailable; proceeding with standard monitoring.', !cfg.requireCamera);
     }
     $('cam-go').disabled = false;
