@@ -1361,8 +1361,8 @@ async function loadAssessments() {
             </select>
             <div class="adm-seg-pills" role="group" aria-label="Question track filters">
               <button type="button" class="adm-seg-pill${qSegment === 'all' ? ' active' : ''}" data-qseg="all" onclick="setQuestionSegment('all')">All Questions (${totalQ})</button>
-              <button type="button" class="adm-seg-pill${qSegment === 'tech' ? ' active' : ''}" data-qseg="tech" onclick="setQuestionSegment('tech')">⚙️ Technical (${techCount})</button>
-              <button type="button" class="adm-seg-pill${qSegment === 'non-tech' ? ' active' : ''}" data-qseg="non-tech" onclick="setQuestionSegment('non-tech')">📊 Non-Tech (${nonTechCount})</button>
+              <button type="button" class="adm-seg-pill${qSegment === 'tech' ? ' active' : ''}" data-qseg="tech" onclick="setQuestionSegment('tech')"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:5px;vertical-align:-1px;" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>Technical Questions (${techCount})</button>
+              <button type="button" class="adm-seg-pill${qSegment === 'non-tech' ? ' active' : ''}" data-qseg="non-tech" onclick="setQuestionSegment('non-tech')"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:5px;vertical-align:-1px;" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>Non-Tech Questions (${nonTechCount})</button>
             </div>
           </div>
         </div>
@@ -1789,8 +1789,8 @@ function renderQuestionsTable() {
     const active = q.active !== false && q.is_active !== false;
     const isTech = String(q.category || 'tech').toLowerCase() !== 'non-tech';
     const catBadge = isTech
-      ? `<span class="pill blue" style="font-weight:700;">⚙️ Technical</span>`
-      : `<span class="pill" style="background:#F3E8FF;color:#6B21A8;border:1px solid #E9D5FF;font-weight:700;">📊 Non-Tech</span>`;
+      ? `<span class="pill blue" style="font-weight:700;">Technical</span>`
+      : `<span class="pill" style="background:#F3E8FF;color:#6B21A8;border:1px solid #E9D5FF;font-weight:700;">Non-Tech</span>`;
 
     return `
       <tr>
@@ -1851,8 +1851,8 @@ function openQuestionModal(idx) {
         <div>
           <label class="f-lbl" for="q-cat">Track / Stream *</label>
           <select id="q-cat" class="f-ctrl">
-            <option value="tech"${cat === 'tech' ? ' selected' : ''}>⚙️ Technical Track</option>
-            <option value="non-tech"${cat === 'non-tech' ? ' selected' : ''}>📊 Non-Tech Track</option>
+            <option value="tech"${cat === 'tech' ? ' selected' : ''}>Technical Track</option>
+            <option value="non-tech"${cat === 'non-tech' ? ' selected' : ''}>Non-Technical Track</option>
           </select>
         </div>
         <div><label class="f-lbl" for="q-set">Question Set #</label><input id="q-set" class="f-ctrl" type="number" min="1" max="20" value="${escHtml(q?.question_set ?? 1)}"></div>
@@ -3947,8 +3947,8 @@ async function loadMentorsView() {
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding-top:10px;border-top:1px solid #E2E8F0;font-size:0.84rem;color:var(--adm-muted);">
                   <span style="font-size:0.82rem;">${escHtml(m.email || '')}${m.phone ? ' &bull; ' + escHtml(m.phone) : ''}</span>
                   <div style="display:flex;align-items:center;gap:8px;" onclick="event.stopPropagation()">
-                    <button type="button" class="btn btn-outline btn-sm" style="font-weight:700;color:var(--adm-navy);background:#fff;" onclick="openMentorStudentsModal(${mIdx})">
-                      👤 ${stuCnt} Student${stuCnt === 1 ? '' : 's'} &bull; ${qCnt} Open
+                    <button type="button" class="btn btn-outline btn-sm" style="font-weight:700;color:var(--adm-navy);background:#fff;display:inline-flex;align-items:center;gap:5px;" onclick="openMentorStudentsModal(${mIdx})">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> ${stuCnt} Student${stuCnt === 1 ? '' : 's'} &bull; ${qCnt} Open
                     </button>
                     <button type="button" class="btn btn-danger btn-sm" onclick="removeMentor(${mIdx})">Remove</button>
                   </div>
@@ -5013,7 +5013,7 @@ function openCreateCouponModal() {
       <div class="f-group" style="margin-bottom:14px;">
         <label for="cpn-code" style="display:flex;justify-content:space-between;align-items:center;font-weight:600;font-size:0.86rem;margin-bottom:5px;">
           <span>Coupon Code <strong style="color:var(--adm-red);">*</strong></span>
-          <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:0.75rem;" onclick="$('cpn-code').value='WIN-'+Math.random().toString(36).substring(2,8).toUpperCase(); updateCouponPreview();">⚡ Generate Code</button>
+          <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:0.75rem;display:inline-flex;align-items:center;gap:4px;" onclick="$('cpn-code').value='WIN-'+Math.random().toString(36).substring(2,8).toUpperCase(); updateCouponPreview();"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg> Generate Code</button>
         </label>
         <input id="cpn-code" class="f-ctrl" type="text" value="${randCode}" required style="font-family:'JetBrains Mono',monospace;font-weight:700;text-transform:uppercase;letter-spacing:1px;" oninput="this.value=this.value.toUpperCase(); updateCouponPreview();">
         <small style="color:var(--adm-muted);font-size:0.76rem;">Unique code candidates enter at checkout (e.g. WIN-XXXXXX or custom code like WINTER50)</small>
@@ -5241,7 +5241,7 @@ async function submitCreateCoupon() {
     });
 
     closeModal();
-    showToast(`✓ Coupon ${res.coupon?.code || code} created and active!`);
+    showToast(`Coupon ${res.coupon?.code || code} created and active!`);
     await loadSettingsView();
   } catch (err) {
     showToast(err.message || 'Failed to create coupon.', true);
