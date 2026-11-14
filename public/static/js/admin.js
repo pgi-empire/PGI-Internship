@@ -1303,6 +1303,10 @@ let attpSegment = 'all';
 let attpPage = 1;
 const ATTP_PAGE_SIZE = 8;
 
+let qSegment = 'all';
+let qPage = 1;
+const Q_PAGE_SIZE = 15;
+
 async function loadAssessments() {
   const sub = curSubTab.assessments || 'attempts';
   const tabsHtml = renderSubTabs('assessments', [
@@ -1312,6 +1316,13 @@ async function loadAssessments() {
 
   if (sub === 'questions') {
     cacheQuestions = await api('/api/admin/questions');
+    qPage = 1;
+
+    const totalQ = cacheQuestions.length;
+    const techCount = cacheQuestions.filter(q => String(q.category || 'tech').toLowerCase() === 'tech').length;
+    const nonTechCount = cacheQuestions.filter(q => String(q.category || '').toLowerCase() === 'non-tech').length;
+    const sets = Array.from(new Set(cacheQuestions.map(q => Number(q.question_set ?? 1)))).sort((a, b) => a - b);
+
     $('admin-view').innerHTML = `
       <div class="adm-stu-hero">
         <div>
@@ -1327,49 +1338,55 @@ async function loadAssessments() {
       ${tabsHtml}
       <div class="adm-panel">
         <div class="adm-panel-head">
-          <h3>Assessment Question Bank (${cacheQuestions.length})</h3>
-          <span class="pill blue">Randomized Set Mixing Active</span>
+          <div>
+            <h3 id="q-head-title" style="margin:0;">Assessment Question Bank (${totalQ})</h3>
+            <span style="font-size:0.82rem;color:var(--adm-muted);margin-top:2px;display:block;">
+              Technical &amp; Non-Technical track MCQ repositories
+            </span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <span class="pill blue">Randomized Set Mixing Active</span>
+          </div>
         </div>
+
+        <div class="adm-seg-bar">
+          <div class="adm-seg-search">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="f-q-search" type="search" placeholder="Search questions by text or answer option..." oninput="qPage=1; renderQuestionsTable()">
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <select id="f-q-set" class="f-ctrl" style="padding:7px 12px;font-size:0.86rem;border-radius:8px;font-weight:600;min-width:120px;" onchange="qPage=1; renderQuestionsTable()">
+              <option value="all">All Sets</option>
+              ${sets.map(s => `<option value="${s}">Set ${s}</option>`).join('')}
+            </select>
+            <div class="adm-seg-pills" role="group" aria-label="Question track filters">
+              <button type="button" class="adm-seg-pill${qSegment === 'all' ? ' active' : ''}" data-qseg="all" onclick="setQuestionSegment('all')">All Questions (${totalQ})</button>
+              <button type="button" class="adm-seg-pill${qSegment === 'tech' ? ' active' : ''}" data-qseg="tech" onclick="setQuestionSegment('tech')">⚙️ Technical (${techCount})</button>
+              <button type="button" class="adm-seg-pill${qSegment === 'non-tech' ? ' active' : ''}" data-qseg="non-tech" onclick="setQuestionSegment('non-tech')">📊 Non-Tech (${nonTechCount})</button>
+            </div>
+          </div>
+        </div>
+
         <div class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
+                <th style="width:46px;">#</th>
                 <th>Question</th>
+                <th>Track</th>
                 <th>Set &amp; Marks</th>
                 <th>Correct Answer</th>
                 <th>Status</th>
                 <th>Actions</th>
               </tr>
             </thead>
-            <tbody>
-              ${cacheQuestions.length ? cacheQuestions.map((q, idx) => {
-                const rawText = String(q.text || q.question || q.prompt || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-                const opts = Array.isArray(q.options) ? q.options : [];
-                const corrId = String(q.correct_option_id || 'a').toLowerCase();
-                const matchedOpt = opts.find(o => String(o?.id || '').toLowerCase() === corrId);
-                const optLabel = matchedOpt
-                  ? `${corrId.toUpperCase()}: ${matchedOpt.text || ''}`
-                  : corrId.toUpperCase();
-                const active = q.active !== false && q.is_active !== false;
-                return `
-                  <tr>
-                    <td style="max-width:440px;"><strong>${escHtml(rawText.slice(0, 180))}${rawText.length > 180 ? '...' : ''}</strong></td>
-                    <td>${pillBadge('Set ' + (q.question_set ?? 1), 'blue')} <span style="font-size:0.88rem;color:var(--adm-muted);">${escHtml(q.marks ?? 4)} marks</span></td>
-                    <td style="font-size:0.88rem;color:var(--adm-green);font-weight:700;max-width:240px;">${escHtml(optLabel)}</td>
-                    <td>${pillBadge(active ? 'active' : 'inactive', active ? 'green' : 'gray')}</td>
-                    <td>
-                      <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                        <button type="button" class="btn btn-outline btn-sm" onclick="openQuestionModal(${idx})">Edit</button>
-                        <button type="button" class="btn btn-outline btn-sm" onclick="toggleQuestion(${idx})">${active ? 'Disable' : 'Enable'}</button>
-                        <button type="button" class="btn btn-danger btn-sm" onclick="deleteQuestion(${idx})">Delete</button>
-                      </div>
-                    </td>
-                  </tr>`;
-              }).join('') : emptyTableRow(5, 'No questions in the bank yet.')}
-            </tbody>
+            <tbody id="q-tbody"></tbody>
           </table>
+          <div id="q-table-foot" class="adm-table-foot"></div>
         </div>
       </div>`;
+
+    renderQuestionsTable();
     return;
   }
 
@@ -1706,6 +1723,112 @@ async function openViolationModal(idx) {
   }
 }
 
+function setQuestionSegment(seg) {
+  qSegment = seg;
+  qPage = 1;
+  document.querySelectorAll('.adm-seg-pill[data-qseg]').forEach(b => {
+    b.classList.toggle('active', b.getAttribute('data-qseg') === seg);
+  });
+  renderQuestionsTable();
+}
+
+function setQuestionPage(p) {
+  qPage = Math.max(1, Number(p || 1));
+  renderQuestionsTable();
+}
+
+function renderQuestionsTable() {
+  const tbody = $('q-tbody');
+  const foot = $('q-table-foot');
+  if (!tbody) return;
+
+  const qSearch = ($('f-q-search')?.value || '').trim().toLowerCase();
+  const setFilter = $('f-q-set')?.value || 'all';
+
+  const filtered = cacheQuestions.map((q, originalIdx) => ({ q, originalIdx })).filter(({ q }) => {
+    const cat = String(q.category || 'tech').toLowerCase();
+    if (qSegment === 'tech' && cat !== 'tech') return false;
+    if (qSegment === 'non-tech' && cat !== 'non-tech') return false;
+    if (setFilter !== 'all' && String(q.question_set ?? 1) !== setFilter) return false;
+
+    if (qSearch) {
+      const prompt = String(q.text || q.question || '').toLowerCase();
+      const opts = (Array.isArray(q.options) ? q.options : []).map(o => String(o?.text || o || '')).join(' ').toLowerCase();
+      if (!prompt.includes(qSearch) && !opts.includes(qSearch)) return false;
+    }
+    return true;
+  });
+
+  const total = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(total / Q_PAGE_SIZE));
+  if (qPage > totalPages) qPage = totalPages;
+
+  const titleEl = $('q-head-title');
+  if (titleEl) {
+    const trackLabel = qSegment === 'tech' ? 'Technical Questions' : (qSegment === 'non-tech' ? 'Non-Tech Questions' : 'Assessment Question Bank');
+    titleEl.textContent = `${trackLabel} (${total})`;
+  }
+
+  if (!total) {
+    tbody.innerHTML = emptyTableRow(7, 'No matching questions found for this filter.');
+    if (foot) foot.innerHTML = '<span>Showing 0 questions</span><span></span>';
+    return;
+  }
+
+  const startIdx = (qPage - 1) * Q_PAGE_SIZE;
+  const pageRows = filtered.slice(startIdx, startIdx + Q_PAGE_SIZE);
+
+  tbody.innerHTML = pageRows.map(({ q, originalIdx }, rowI) => {
+    const rawText = String(q.text || q.question || q.prompt || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const opts = Array.isArray(q.options) ? q.options : [];
+    const corrId = String(q.correct_option_id || 'a').toLowerCase();
+    const matchedOpt = opts.find(o => String(o?.id || '').toLowerCase() === corrId);
+    const optLabel = matchedOpt
+      ? `${corrId.toUpperCase()}: ${matchedOpt.text || ''}`
+      : corrId.toUpperCase();
+    const active = q.active !== false && q.is_active !== false;
+    const isTech = String(q.category || 'tech').toLowerCase() !== 'non-tech';
+    const catBadge = isTech
+      ? `<span class="pill blue" style="font-weight:700;">⚙️ Technical</span>`
+      : `<span class="pill" style="background:#F3E8FF;color:#6B21A8;border:1px solid #E9D5FF;font-weight:700;">📊 Non-Tech</span>`;
+
+    return `
+      <tr>
+        <td style="font-family:'JetBrains Mono',monospace;color:var(--adm-muted);font-size:0.82rem;">${startIdx + rowI + 1}</td>
+        <td style="max-width:440px;">
+          <div style="font-weight:700;color:var(--adm-navy);line-height:1.4;">${escHtml(rawText.slice(0, 180))}${rawText.length > 180 ? '...' : ''}</div>
+        </td>
+        <td>${catBadge}</td>
+        <td>${pillBadge('Set ' + (q.question_set ?? 1), 'blue')} <span style="font-size:0.88rem;color:var(--adm-muted);margin-left:4px;">${escHtml(q.marks ?? 4)} marks</span></td>
+        <td style="font-size:0.88rem;color:var(--adm-green);font-weight:700;max-width:220px;">${escHtml(optLabel)}</td>
+        <td>${pillBadge(active ? 'active' : 'inactive', active ? 'green' : 'gray')}</td>
+        <td>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline btn-sm" onclick="openQuestionModal(${originalIdx})">Edit</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="toggleQuestion(${originalIdx})">${active ? 'Disable' : 'Enable'}</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="deleteQuestion(${originalIdx})">Delete</button>
+          </div>
+        </td>
+      </tr>`;
+  }).join('');
+
+  if (foot) {
+    const fromN = startIdx + 1;
+    const toN = startIdx + pageRows.length;
+    const pageButtons = Array.from({ length: totalPages }, (_, i) => i + 1)
+      .slice(Math.max(0, qPage - 3), Math.min(totalPages, qPage + 2))
+      .map(p => `<button type="button" class="adm-page-btn${p === qPage ? ' active' : ''}" onclick="setQuestionPage(${p})">${p}</button>`)
+      .join('');
+    foot.innerHTML = `
+      <span>Showing <strong>${fromN}&ndash;${toN}</strong> of <strong>${total}</strong> question${total === 1 ? '' : 's'}</span>
+      <div class="adm-pager">
+        <button type="button" class="adm-page-btn" ${qPage <= 1 ? 'disabled' : ''} onclick="setQuestionPage(${qPage - 1})">Previous</button>
+        ${pageButtons}
+        <button type="button" class="adm-page-btn" ${qPage >= totalPages ? 'disabled' : ''} onclick="setQuestionPage(${qPage + 1})">Next</button>
+      </div>`;
+  }
+}
+
 function openQuestionModal(idx) {
   const q = idx >= 0 ? cacheQuestions[idx] : null;
   const opts = q && Array.isArray(q.options) ? q.options : [];
@@ -1714,6 +1837,7 @@ function openQuestionModal(idx) {
     return typeof found === 'object' && found !== null ? (found.text || '') : (found || '');
   };
   const corr = String(q?.correct_option_id || 'a').toLowerCase();
+  const cat = String(q?.category || 'tech').toLowerCase();
 
   openModal(`
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
@@ -1723,7 +1847,14 @@ function openQuestionModal(idx) {
     <form onsubmit="event.preventDefault(); saveQuestion(${idx});">
       <label class="f-lbl" for="q-prompt">Question Text *</label>
       <textarea id="q-prompt" class="f-ctrl" rows="3" required>${escHtml(q?.text || q?.question || '')}</textarea>
-      <div class="adm-form-2col" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;">
+      <div class="adm-form-2col" style="display:grid;grid-template-columns:1.2fr 1fr 1fr 1fr;gap:10px;">
+        <div>
+          <label class="f-lbl" for="q-cat">Track / Stream *</label>
+          <select id="q-cat" class="f-ctrl">
+            <option value="tech"${cat === 'tech' ? ' selected' : ''}>⚙️ Technical Track</option>
+            <option value="non-tech"${cat === 'non-tech' ? ' selected' : ''}>📊 Non-Tech Track</option>
+          </select>
+        </div>
         <div><label class="f-lbl" for="q-set">Question Set #</label><input id="q-set" class="f-ctrl" type="number" min="1" max="20" value="${escHtml(q?.question_set ?? 1)}"></div>
         <div><label class="f-lbl" for="q-marks">Marks</label><input id="q-marks" class="f-ctrl" type="number" min="1" max="25" value="${escHtml(q?.marks ?? 5)}"></div>
         <div>
@@ -1753,6 +1884,7 @@ async function saveQuestion(idx) {
   const existing = idx >= 0 ? cacheQuestions[idx] : null;
   const payload = {
     text: ($('q-prompt')?.value || '').trim(),
+    category: $('q-cat')?.value || 'tech',
     question_set: Number($('q-set')?.value || 1),
     marks: Number($('q-marks')?.value || 5),
     options: [
@@ -1778,9 +1910,10 @@ async function toggleQuestion(idx) {
   const q = cacheQuestions[idx];
   if (!q) return;
   try {
-    await api(`/api/admin/questions/${encodeURIComponent(q.id)}/toggle`, { method: 'POST' });
+    const res = await api(`/api/admin/questions/${encodeURIComponent(q.id)}/toggle`, { method: 'POST' });
+    q.active = res?.active ?? !q.active;
     showToast('Updated question active state.');
-    await loadAssessments();
+    renderQuestionsTable();
   } catch (err) {
     showToast(err.message, true);
   }

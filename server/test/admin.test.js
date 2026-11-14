@@ -564,3 +564,128 @@ test('POST /api/admin/coupons creates custom coupon with member limit, custom pr
     srv.close();
   }
 });
+
+test('question bank management: supports separate track categories (tech vs non-tech) in creation and update', async () => {
+  const tables = {
+    profiles: [{ id: 'adm-1', role: 'admin' }],
+    questions: [
+      {
+        id: 'q-tech-1',
+        text: 'What is Python list comprehension?',
+        options: [{ id: 'a', text: 'Syntax sugar' }, { id: 'b', text: 'Loop error' }],
+        correct_option_id: 'a',
+        marks: 5,
+        question_set: 1,
+        category: 'tech',
+        active: true
+      }
+    ],
+    admin_audit_logs: []
+  };
+
+  const fakeDb = {
+    auth: { admin: { listUsers: async () => ({ data: { users: [] }, error: null }) } },
+    from(table) {
+      const filters = [];
+      let op = 'select';
+      let payload = null;
+      const match = r => filters.every(([k, v, kind]) => {
+        if (kind === 'eq') return String(r[k] ?? '') === String(v ?? '');
+        return true;
+      });
+      const exec = () => {
+        const list = tables[table] || (tables[table] = []);
+        if (op === 'insert') {
+          const rows = Array.isArray(payload) ? payload : [payload];
+          const created = rows.map((r, i) => ({ id: 'q-' + (list.length + i + 1), ...r }));
+          list.push(...created);
+          return { data: created, error: null };
+        }
+        if (op === 'update') {
+          const matched = list.filter(match);
+          matched.forEach(r => Object.assign(r, payload));
+          return { data: matched, error: null };
+        }
+        return { data: list.filter(match), error: null };
+      };
+      const q = {
+        select() { return q; },
+        insert(p) { op = 'insert'; payload = p; return q; },
+        update(p) { op = 'update'; payload = p; return q; },
+        eq(k, v) { filters.push([k, v, 'eq']); return q; },
+        neq(k, v) { filters.push([k, v, 'neq']); return q; },
+        or() { return q; },
+        order() { return q; },
+        limit() { return q; },
+        single() { const r = exec(); return Promise.resolve({ data: r.data[0] || null, error: null }); },
+        maybeSingle() { const r = exec(); return Promise.resolve({ data: r.data[0] || null, error: null }); },
+        then(res, rej) { return Promise.resolve(exec()).then(res, rej); }
+      };
+      return q;
+    }
+  };
+
+  const app = express();
+  app.use(express.json());
+  const fail = (status, message) => Object.assign(new Error(message), { status });
+  const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+  const auth = (req, _res, next) => {
+    req.user = { id: 'adm-1', email: 'admin@pgi.test' };
+    next();
+  };
+
+  mountAdmin({ app, db: fakeDb, auth, wrap, fail });
+  app.use((err, _req, res, _next) => res.status(err.status || 500).json({ error: err.message }));
+
+  const srv = await new Promise(resolve => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+
+  try {
+    const base = `http://127.0.0.1:${srv.address().port}`;
+
+    // 1. Create a Non-Tech question
+    const resCreate = await fetch(`${base}/api/admin/questions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: 'Which principle focuses on human-centered design in UI/UX?',
+        options: [
+          { id: 'a', text: 'Empathy and usability' },
+          { id: 'b', text: 'Compiler optimization' }
+        ],
+        correct_option_id: 'a',
+        marks: 5,
+        question_set: 1,
+        category: 'non-tech'
+      })
+    });
+    assert.equal(resCreate.status, 200);
+    const nonTechQ = await resCreate.json();
+    assert.equal(nonTechQ.category, 'non-tech');
+    assert.equal(nonTechQ.text, 'Which principle focuses on human-centered design in UI/UX?');
+
+    // 2. Update existing question to verify category update
+    const resUpdate = await fetch(`${base}/api/admin/questions/${nonTechQ.id}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        marks: 4
+      })
+    });
+    assert.equal(resUpdate.status, 200);
+    const updatedQ = await resUpdate.json();
+    assert.equal(updatedQ.marks, 4);
+    assert.equal(updatedQ.category, 'non-tech');
+
+    // 3. GET /api/admin/questions returns both tracks
+    const resList = await fetch(`${base}/api/admin/questions`);
+    assert.equal(resList.status, 200);
+    const list = await resList.json();
+    assert.equal(list.length, 2);
+    assert.equal(list.filter(q => q.category === 'tech').length, 1);
+    assert.equal(list.filter(q => q.category === 'non-tech').length, 1);
+  } finally {
+    srv.close();
+  }
+});

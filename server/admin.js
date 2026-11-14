@@ -1007,6 +1007,7 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
     const marks = Math.max(1, Math.min(50, Number(b.marks || 5)));
     const questionSet = Math.max(1, Number(b.question_set || b.questionSet || 1));
     const active = b.active !== false;
+    const category = String(b.category || 'tech').toLowerCase() === 'non-tech' ? 'non-tech' : 'tech';
 
     const { data, error } = await db.from('questions').insert({
       text,
@@ -1014,11 +1015,12 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
       correct_option_id: correctOptionId,
       marks,
       question_set: questionSet,
+      category,
       active
     }).select().single();
     if (error) throw fail(500, error.message);
 
-    await logAudit(req, 'CREATE_QUESTION', 'question', data.id, { text, marks, correctOptionId });
+    await logAudit(req, 'CREATE_QUESTION', 'question', data.id, { text, marks, correctOptionId, category });
     res.json(data);
   });
 
@@ -1033,6 +1035,9 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
     if (b.marks !== undefined) updates.marks = Number(b.marks);
     if (b.active !== undefined) updates.active = Boolean(b.active);
     if (b.question_set !== undefined || b.questionSet !== undefined) updates.question_set = Number(b.question_set ?? b.questionSet);
+    if (b.category !== undefined) {
+      updates.category = String(b.category).toLowerCase() === 'non-tech' ? 'non-tech' : 'tech';
+    }
 
     const { data, error } = await db.from('questions').update(updates).eq('id', req.params.id).select().single();
     if (error) throw fail(500, error.message);
