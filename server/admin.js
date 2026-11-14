@@ -543,7 +543,12 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
 
     const updates = {};
     if (domainName) updates.domain_name = domainName;
-    if (domainType) updates.domain_type = domainType;
+    if (domainType) {
+      const dt = String(domainType).trim().toLowerCase();
+      if (dt === 'non-technical' || dt === 'special') updates.domain_type = 'Non-Technical';
+      else if (dt === 'technical' || dt === 'core') updates.domain_type = 'Technical';
+      else updates.domain_type = domainType;
+    }
     if (batchId !== undefined) updates.assigned_batch_id = batchId || null;
     if (mentorId !== undefined) updates.assigned_mentor_id = mentorId || null;
 
@@ -556,24 +561,41 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
     }
 
     if (Object.keys(updates).length) {
+      let updated = false;
+      let lastErr = null;
       try {
-        let updated = false;
         if (applicationRecordId && isUuid(applicationRecordId)) {
           const r = await db.from('internship_applications').update(updates).eq('id', applicationRecordId).select('id');
           if (!r.error && r.data?.length) updated = true;
+          if (r.error) lastErr = r.error;
         }
         if (!updated && applicationId) {
           const r = await db.from('internship_applications').update(updates).eq('application_id', applicationId).select('id');
           if (!r.error && r.data?.length) updated = true;
+          if (r.error) lastErr = r.error;
         }
         if (!updated && resolvedEmail) {
           const r = await db.from('internship_applications').update(updates).ilike('email', resolvedEmail).select('id');
           if (!r.error && r.data?.length) updated = true;
+          if (r.error) lastErr = r.error;
         }
         if (!updated && isUuid(targetId)) {
-          await db.from('internship_applications').update(updates).eq('id', targetId);
+          const r = await db.from('internship_applications').update(updates).eq('user_id', targetId).select('id');
+          if (!r.error && r.data?.length) updated = true;
+          if (r.error) lastErr = r.error;
         }
-      } catch {}
+        if (!updated && isUuid(targetId)) {
+          const r = await db.from('internship_applications').update(updates).eq('id', targetId).select('id');
+          if (!r.error && r.data?.length) updated = true;
+          if (r.error) lastErr = r.error;
+        }
+      } catch (e) {
+        lastErr = e;
+      }
+      if (!updated && lastErr) {
+        console.error('Failed to update student assignment in DB:', lastErr);
+        throw fail(500, lastErr.message || 'Database rejected student assignment update.');
+      }
 
       if (batchId && isUuid(targetId)) {
         try {

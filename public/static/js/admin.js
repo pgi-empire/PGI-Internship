@@ -685,7 +685,7 @@ async function loadStudents() {
           <span class="adm-sync-note">&bull; Live Synchronization</span>
         </div>
         <h2>Students &amp; Candidates</h2>
-        <p>Manage enrolled cohort fellows, candidate assessment pipelines, and certification eligibility.</p>
+        <p>Manage enrolled students, candidate assessment pipelines, and certification eligibility.</p>
       </div>
       <div class="adm-hero-actions">
         <button type="button" class="btn btn-outline btn-sm" onclick="showTab('settings', 'payments')">
@@ -728,7 +728,7 @@ async function loadStudents() {
         </select>
         <div class="adm-seg-pills" role="group" aria-label="Candidate segments">
           <button type="button" class="adm-seg-pill${stuSegment === 'all' ? ' active' : ''}" data-seg="all" onclick="setStudentSegment('all')">All (${cacheStudents.length})</button>
-          <button type="button" class="adm-seg-pill${stuSegment === 'enrolled' ? ' active' : ''}" data-seg="enrolled" onclick="setStudentSegment('enrolled')">Enrolled Fellows (${enrolledCnt})</button>
+          <button type="button" class="adm-seg-pill${stuSegment === 'enrolled' ? ' active' : ''}" data-seg="enrolled" onclick="setStudentSegment('enrolled')">Enrolled Students (${enrolledCnt})</button>
           <button type="button" class="adm-seg-pill${stuSegment === 'pending' ? ' active' : ''}" data-seg="pending" onclick="setStudentSegment('pending')">Pending Assessment (${awaitingCnt})</button>
           <button type="button" class="adm-seg-pill${stuSegment === 'gate' ? ' active' : ''}" data-seg="gate" onclick="setStudentSegment('gate')">30h Gate Met (${gateMetCnt})</button>
         </div>
@@ -800,7 +800,7 @@ function renderStudentsTable() {
   if (stuPage > totalPages) stuPage = totalPages;
 
   if (!total) {
-    tbody.innerHTML = emptyTableRow(6, 'No matching candidates or enrolled fellows found.');
+    tbody.innerHTML = emptyTableRow(6, 'No matching candidates or enrolled students found.');
     if (foot) foot.innerHTML = '<span>Showing 0 candidates</span><span></span>';
     return;
   }
@@ -1174,7 +1174,8 @@ function openStudentModal(idx) {
     })
   ).join('');
 
-  const domainType = s.domainType === 'Core' ? 'Core' : 'Special';
+  const isTech = !s.domainType || s.domainType === 'Technical' || s.domainType === 'Core';
+  const domainType = isTech ? 'Technical' : 'Non-Technical';
 
   openModal(`
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:14px;">
@@ -1199,8 +1200,8 @@ function openStudentModal(idx) {
         <div>
           <label class="f-lbl" for="m-dom-type">Track Category</label>
           <select id="m-dom-type" class="f-ctrl">
-            <option value="Special"${domainType === 'Special' ? ' selected' : ''}>Special</option>
-            <option value="Core"${domainType === 'Core' ? ' selected' : ''}>Core</option>
+            <option value="Technical"${domainType === 'Technical' ? ' selected' : ''}>Technical Track</option>
+            <option value="Non-Technical"${domainType === 'Non-Technical' ? ' selected' : ''}>Non-Technical Track</option>
           </select>
         </div>
         <div>
@@ -2507,7 +2508,7 @@ async function loadCertificates() {
     <div class="kpi-grid">
       ${kpiCard('TOTAL ELIGIBLE', String(eligibleTotal), `${cacheCertRows.length ? Math.round((eligibleTotal / cacheCertRows.length) * 100) : 0}% meet 30h / >=75% gate`, '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="7"/><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"/></svg>', 'blue')}
       ${kpiCard('ISSUED & DISPATCHED', String(issuedCnt), 'Live on student portals with QR seal', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>', 'green')}
-      ${kpiCard('AWAITING APPROVAL', String(readyCnt), `${pendingCnt} fellow(s) still logging 30h`, '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><polyline points="9 12 11 14 15 10"/></svg>', 'blue')}
+      ${kpiCard('AWAITING APPROVAL', String(readyCnt), `${pendingCnt} student(s) still logging 30h`, '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><polyline points="9 12 11 14 15 10"/></svg>', 'blue')}
       ${kpiCard('GATE COMPLIANCE', '100%', 'Strict 30.0h & >=75% enforcement', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>', 'green')}
     </div>
 
@@ -2532,7 +2533,7 @@ async function loadCertificates() {
       <table class="data-table">
         <thead>
           <tr>
-            <th>Student / Fellow</th>
+            <th>Student</th>
             <th>Completion &amp; Gate</th>
             <th>Certificate Number</th>
             <th>Verification</th>
@@ -2592,7 +2593,7 @@ async function loadCertificates() {
               <span style="color:var(--adm-green);font-weight:700;">Issued ${fmtDate(c.issued_at)}</span>
             </div>`).join('') : `
             <div style="background:#F8FAFC;border:1px solid var(--adm-line);border-radius:9px;padding:12px;font-size:0.88rem;color:var(--adm-muted);">
-              No credentials dispatched yet &mdash; log 30.0h attendance (&ge;75%) to unlock eligible fellows.
+              No credentials dispatched yet &mdash; log 30.0h attendance (&ge;75%) to unlock eligible students.
             </div>`}
         </div>
         <div style="margin-top:14px;text-align:right;">
@@ -2790,10 +2791,10 @@ async function quickIssueCert(rowIdx) {
 async function batchDispatchCertificates() {
   const ready = cacheCertRows.filter(r => r.kind === 'ready');
   if (!ready.length) {
-    showToast('No pending fellows have completed the 30h & 75% gate yet.', true);
+    showToast('No pending students have completed the 30h & 75% gate yet.', true);
     return;
   }
-  if (!confirm(`Issue and dispatch signed PDF certificates to ${ready.length} eligible fellow(s)?`)) return;
+  if (!confirm(`Issue and dispatch signed PDF certificates to ${ready.length} eligible student(s)?`)) return;
   let issued = 0;
   for (const r of ready) {
     try {
@@ -3566,7 +3567,7 @@ async function loadBatchesView() {
         <p>Create and manage internship batches, start/end dates, training modes, session timings, and seat capacity.</p>
       </div>
       <div class="adm-hero-actions">
-        <button type="button" class="btn btn-outline btn-sm" onclick="showTab('students')">Assign Fellows &rarr;</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="showTab('students')">Assign Students &rarr;</button>
         <button type="button" class="btn btn-green btn-sm" onclick="openBatchModal(-1)">+ Create Batch</button>
       </div>
     </div>
@@ -3575,7 +3576,7 @@ async function loadBatchesView() {
       ${kpiCard('TOTAL BATCHES', String(cacheBatches.length), 'Across Winter & archival cohorts', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>', 'blue')}
       ${kpiCard('ACTIVE COHORTS', String(activeCnt), 'Currently running live intakes', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>', 'green')}
       ${kpiCard('UPCOMING / COMPLETED', `${upcomingCnt} / ${completedCnt}`, 'Scheduled vs concluded cohorts', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>', 'blue')}
-      ${kpiCard('SEAT CAPACITY', `${totalEnrolled} / ${totalSeats}`, 'Enrolled fellows vs seat limit', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>', 'green')}
+      ${kpiCard('SEAT CAPACITY', `${totalEnrolled} / ${totalSeats}`, 'Enrolled students vs seat limit', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>', 'green')}
     </div>
 
     <div class="adm-seg-bar">
@@ -3734,7 +3735,7 @@ async function loadMentorsView() {
     api('/api/admin/mentors'),
     api('/api/admin/queries').catch(() => []),
     api('/api/admin/notifications').catch(() => []),
-    cacheStudents.length ? Promise.resolve(cacheStudents) : api('/api/admin/students').catch(() => [])
+    api('/api/admin/students').catch(() => cacheStudents || [])
   ]);
   cacheMentors = Array.isArray(mentors) ? mentors : [];
   cacheQueries = Array.isArray(queries) ? queries : [];
@@ -3761,7 +3762,7 @@ async function loadMentorsView() {
           <span class="adm-sync-note">${activeMentors.length} FACULTY MENTORS ACTIVE</span>
         </div>
         <h2>Mentors &amp; Queries</h2>
-        <p>Oversee cohort faculty mentors, route student technical queries, assign fellows, and broadcast announcements.</p>
+        <p>Oversee cohort faculty mentors, route student technical queries, assign students, and broadcast announcements.</p>
       </div>
       <div class="adm-hero-actions">
         <button type="button" class="btn btn-outline btn-sm" onclick="openMentorModal()">+ Onboard New Mentor</button>
@@ -3774,7 +3775,7 @@ async function loadMentorsView() {
     <div class="kpi-grid">
       ${kpiCard('ACTIVE MENTORS', String(activeMentors.length), `Active across ${distinctDomains || 1} tracks`, '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>', 'blue', "switchSubTab('mentors','directory')")}
       ${kpiCard('OPEN QUERIES', String(openQueries.length), highQueries.length ? `${highQueries.length} High-priority open` : 'Support queue clear', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>', openQueries.length ? 'red' : 'green', "switchSubTab('mentors','queries')")}
-      ${kpiCard('ASSIGNED INTERNS', `${assignedStudentsCnt} / ${cacheStudents.length}`, 'Fellows mapped to cohort mentors', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>', 'green')}
+      ${kpiCard('ASSIGNED INTERNS', `${assignedStudentsCnt} / ${cacheStudents.length}`, 'Students mapped to cohort mentors', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>', 'green')}
       ${kpiCard('COHORT BROADCASTS', String(notifs.length), 'Announcements live in Student Portal', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>', 'blue', "switchSubTab('mentors','broadcasts')")}
     </div>`;
 
@@ -3791,23 +3792,31 @@ async function loadMentorsView() {
             const stuCnt = cacheStudents.filter(s => s.assignedMentorId === m.id || s.assignedMentor === m.name).length;
             const qCnt = cacheQueries.filter(q => q.assignedMentorId === m.id && q.status !== 'Resolved').length;
             return `
-              <div style="border:1px solid var(--adm-line);border-radius:12px;padding:15px;background:#F8FAFC;">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+              <div style="border:1px solid var(--adm-line);border-radius:12px;padding:15px;background:#F8FAFC;cursor:pointer;transition:all 0.15s ease;"
+                   class="adm-mentor-card"
+                   onclick="openMentorStudentsModal(${mIdx})"
+                   onmouseover="this.style.background='#F1F5F9';this.style.borderColor='var(--adm-green)'"
+                   onmouseout="this.style.background='#F8FAFC';this.style.borderColor='var(--adm-line)'">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:8px;">
                   <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-                    <span class="adm-act-ini" style="width:36px;height:36px;background:var(--adm-green);color:#fff;border-radius:9px;">${escHtml(getInitials(m.name))}</span>
+                    <span class="adm-act-ini" style="width:38px;height:38px;background:var(--adm-green);color:#fff;border-radius:9px;font-weight:700;">${escHtml(getInitials(m.name))}</span>
                     <div style="min-width:0;">
-                      <strong style="display:block;font-size:0.93rem;">${escHtml(m.name)}</strong>
+                      <strong style="display:block;font-size:0.95rem;color:var(--adm-navy);">${escHtml(m.name)}</strong>
                       ${m.title ? `<span style="font-size:0.84rem;color:var(--adm-slate);">${escHtml(m.title)}</span>` : ''}
                     </div>
                   </div>
-                  ${pillBadge(m.active !== false ? 'ONLINE' : 'INACTIVE', m.active !== false ? 'green' : 'gray')}
+                  <div style="flex-shrink:0;">
+                    ${pillBadge(m.active !== false ? 'ONLINE' : 'INACTIVE', m.active !== false ? 'green' : 'gray')}
+                  </div>
                 </div>
-                <div style="font-size:0.88rem;color:var(--adm-green);font-weight:700;margin-bottom:4px;">${escHtml(m.domain || m.specialization || 'Technical Mentor')}</div>
-                ${m.bio ? `<div style="font-size:0.88rem;color:var(--adm-slate);margin-bottom:8px;">${escHtml(m.bio)}</div>` : ''}
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px solid #E2E8F0;font-size:0.84rem;color:var(--adm-muted);">
-                  <span>${escHtml(m.email || '')}${m.phone ? ' &bull; ' + escHtml(m.phone) : ''}</span>
-                  <div style="display:flex;align-items:center;gap:8px;">
-                    <strong style="color:var(--adm-navy);">${stuCnt} fellow${stuCnt === 1 ? '' : 's'} &bull; ${qCnt} open</strong>
+                <div style="font-size:0.88rem;color:var(--adm-green);font-weight:700;margin-bottom:6px;">${escHtml(m.domain || m.specialization || 'Technical Mentor')}</div>
+                ${m.bio ? `<div style="font-size:0.85rem;color:var(--adm-slate);margin-bottom:10px;line-height:1.4;">${escHtml(m.bio)}</div>` : ''}
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding-top:10px;border-top:1px solid #E2E8F0;font-size:0.84rem;color:var(--adm-muted);">
+                  <span style="font-size:0.82rem;">${escHtml(m.email || '')}${m.phone ? ' &bull; ' + escHtml(m.phone) : ''}</span>
+                  <div style="display:flex;align-items:center;gap:8px;" onclick="event.stopPropagation()">
+                    <button type="button" class="btn btn-outline btn-sm" style="font-weight:700;color:var(--adm-navy);background:#fff;" onclick="openMentorStudentsModal(${mIdx})">
+                      👤 ${stuCnt} Student${stuCnt === 1 ? '' : 's'} &bull; ${qCnt} Open
+                    </button>
                     <button type="button" class="btn btn-danger btn-sm" onclick="removeMentor(${mIdx})">Remove</button>
                   </div>
                 </div>
@@ -3925,19 +3934,31 @@ async function loadMentorsView() {
             const stuCnt = cacheStudents.filter(s => s.assignedMentorId === m.id || s.assignedMentor === m.name).length;
             const qCnt = openQueries.filter(q => q.assignedMentorId === m.id).length;
             return `
-              <div style="background:#F8FAFC;border:1px solid var(--adm-line);border-radius:11px;padding:11px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
-                <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-                  <span class="adm-act-ini" style="width:36px;height:36px;background:var(--adm-green);color:#fff;border-radius:9px;">${escHtml(getInitials(m.name))}</span>
-                  <div style="min-width:0;">
-                    <strong style="display:block;font-size:0.86rem;">${escHtml(m.name)}</strong>
-                    <span style="display:block;font-size:0.84rem;color:var(--adm-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(m.domain || m.specialization || m.title)}</span>
+              <div style="background:#F8FAFC;border:1px solid var(--adm-line);border-radius:11px;padding:12px 14px;cursor:pointer;transition:all 0.15s ease;"
+                   class="adm-mentor-card"
+                   onclick="openMentorStudentsModal(${mIdx})"
+                   onmouseover="this.style.background='#F1F5F9';this.style.borderColor='var(--adm-green)'"
+                   onmouseout="this.style.background='#F8FAFC';this.style.borderColor='var(--adm-line)'">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:8px;">
+                  <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                    <span class="adm-act-ini" style="width:38px;height:38px;background:var(--adm-green);color:#fff;border-radius:9px;font-weight:700;">${escHtml(getInitials(m.name))}</span>
+                    <div style="min-width:0;">
+                      <strong style="display:block;font-size:0.92rem;color:var(--adm-navy);">${escHtml(m.name)}</strong>
+                      <span style="display:block;font-size:0.82rem;color:var(--adm-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px;">${escHtml(m.domain || m.specialization || m.title)}</span>
+                    </div>
+                  </div>
+                  <div style="flex-shrink:0;">
+                    ${pillBadge('ONLINE', 'green')}
                   </div>
                 </div>
-                <div style="text-align:right;flex-shrink:0;">
-                  <div style="font-size:0.88rem;font-weight:700;color:var(--adm-navy);">${stuCnt} Fellows &bull; ${qCnt} Open</div>
-                  <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-top:4px;">
-                    ${pillBadge('ONLINE', 'green')}
-                    <button type="button" class="btn btn-outline btn-sm" style="color:var(--adm-red);border-color:#FECACA;" onclick="removeMentor(${mIdx})">Remove</button>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:8px;border-top:1px solid #E2E8F0;">
+                  <span style="font-size:0.85rem;font-weight:700;color:var(--adm-navy);display:inline-flex;align-items:center;gap:5px;">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--adm-green);"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
+                    ${stuCnt} Student${stuCnt === 1 ? '' : 's'} &bull; ${qCnt} Open
+                  </span>
+                  <div style="display:flex;align-items:center;gap:6px;" onclick="event.stopPropagation()">
+                    <button type="button" class="btn btn-outline btn-sm" style="font-size:0.78rem;padding:3px 9px;font-weight:600;background:#fff;" onclick="openMentorStudentsModal(${mIdx})">View Students</button>
+                    <button type="button" class="btn btn-outline btn-sm" style="color:var(--adm-red);border-color:#FECACA;font-size:0.78rem;padding:3px 9px;" onclick="removeMentor(${mIdx})">Remove</button>
                   </div>
                 </div>
               </div>`;
@@ -3949,7 +3970,7 @@ async function loadMentorsView() {
         <div class="adm-panel-head">
           <div>
             <h3>Quick Cohort Broadcast Dispatch</h3>
-            <span style="font-size:0.88rem;color:var(--adm-muted);">Send instant portal notifications to fellows</span>
+            <span style="font-size:0.88rem;color:var(--adm-muted);">Send instant portal notifications to students</span>
           </div>
           <button type="button" class="btn btn-outline btn-sm" onclick="switchSubTab('mentors','broadcasts')">History (${notifs.length}) &rarr;</button>
         </div>
@@ -4111,6 +4132,80 @@ async function removeMentor(idx) {
   } catch (err) {
     showToast(err.message, true);
   }
+}
+
+function openMentorStudentsModal(idx) {
+  const m = cacheMentors[idx];
+  if (!m) return;
+  const assigned = cacheStudents.filter(s => s.assignedMentorId === m.id || s.assignedMentor === m.name);
+
+  openModal(`
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:16px;">
+      <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+        <span class="adm-act-ini" style="width:44px;height:44px;background:var(--adm-green);color:#fff;border-radius:12px;font-size:1.1rem;font-weight:700;">${escHtml(getInitials(m.name))}</span>
+        <div style="min-width:0;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <h3 style="margin:0;font-family:'Space Grotesk',sans-serif;font-size:1.2rem;">${escHtml(m.name)}</h3>
+            ${pillBadge(m.active !== false ? 'ONLINE' : 'INACTIVE', m.active !== false ? 'green' : 'gray')}
+          </div>
+          <div style="font-size:0.88rem;color:var(--adm-green);font-weight:700;margin-top:2px;">${escHtml(m.domain || m.specialization || 'Mentor')}</div>
+          <div style="font-size:0.84rem;color:var(--adm-muted);">${escHtml(m.email || '')}${m.phone ? ' • ' + escHtml(m.phone) : ''}</div>
+        </div>
+      </div>
+      <button type="button" class="btn btn-outline btn-sm" onclick="closeModal()">Close</button>
+    </div>
+
+    <div style="background:#F8FAFC;border:1px solid var(--adm-line);border-radius:10px;padding:12px 14px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;">
+      <div>
+        <strong style="color:var(--adm-navy);font-size:0.95rem;">Assigned Students (${assigned.length})</strong>
+        <div style="font-size:0.82rem;color:var(--adm-muted);">Students under ${escHtml(m.name)}'s mentorship</div>
+      </div>
+      <span class="pill ${assigned.length ? 'green' : 'gray'}">${assigned.length} Active</span>
+    </div>
+
+    ${assigned.length ? `
+      <div class="table-wrap" style="max-height:360px;overflow-y:auto;border:1px solid var(--adm-line);border-radius:10px;">
+        <table class="data-table" style="margin:0;">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Student Name</th>
+              <th>Application UID</th>
+              <th>Domain / Track</th>
+              <th>Mode</th>
+              <th>Status</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${assigned.map((s, i) => {
+              const sIdx = cacheStudents.indexOf(s);
+              return `
+                <tr>
+                  <td>${i + 1}</td>
+                  <td>
+                    <strong style="display:block;color:var(--adm-navy);">${escHtml(s.name)}</strong>
+                    <span style="font-size:0.8rem;color:var(--adm-muted);">${escHtml(s.email)}</span>
+                  </td>
+                  <td><code>${escHtml(s.studentId || s.applicationId || '—')}</code></td>
+                  <td><span style="font-size:0.85rem;font-weight:600;">${escHtml(s.domainName || 'General')}</span></td>
+                  <td>${pillBadge(s.mode || 'Online', 'blue')}</td>
+                  <td>${pillBadge(s.status || s.enrolled || 'applied')}</td>
+                  <td>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="closeModal(); setTimeout(() => openStudentModal(${sIdx}), 150);">Inspect</button>
+                  </td>
+                </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>` : `
+      <div style="text-align:center;padding:32px 16px;background:#F8FAFC;border:1px dashed var(--adm-line);border-radius:10px;">
+        <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="margin:0 auto 10px;color:var(--adm-muted);display:block;"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <p style="margin:0 0 8px;font-weight:700;color:var(--adm-navy);">No Students Assigned Yet</p>
+        <p style="margin:0 0 14px;font-size:0.86rem;color:var(--adm-muted);">You can assign students to ${escHtml(m.name)} from the Students &amp; Candidates tab.</p>
+        <button type="button" class="btn btn-green btn-sm" onclick="closeModal(); showTab('students');">Go to Students &rarr;</button>
+      </div>`}
+  `);
 }
 
 function openQueryModal(idx) {
