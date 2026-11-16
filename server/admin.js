@@ -43,7 +43,7 @@ const localMentors = [
   }
 ];
 const localCertificates = new Map();
-const localNotifications = [
+export const localNotifications = [
   { id: 'n1', title: 'Winter Cohort 2026 Orientation', message: 'Welcome to Plant Green Inertia Winter Internship! Orientation begins promptly at your scheduled time. Review your 30-hour curriculum syllabus.', target_track: 'all', target_mode: 'all', priority: 'high', created_at: new Date(Date.now() - 3600000).toISOString() },
   { id: 'n2', title: 'Daily Attendance Verification Notice', message: 'Attendance must be verified for all 10 sessions (3 hours/day) to qualify for your official completion certificate and 1-page project report.', target_track: 'all', target_mode: 'all', priority: 'normal', created_at: new Date(Date.now() - 7200000).toISOString() }
 ];

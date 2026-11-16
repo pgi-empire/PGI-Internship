@@ -10,6 +10,7 @@ let currentTelemetry = null;
 let activeTrackId = 'tech-web';
 let cachedMaterialsPayload = null;
 let activePlayerSessionId = null;
+let cachedNotifications = [];
 
 function getHeaders() {
   const h = {
@@ -108,6 +109,11 @@ async function initDashboard() {
     currentStudent = data.student;
     currentTelemetry = data.telemetry;
 
+    if (Array.isArray(data.notifications)) {
+      cachedNotifications = data.notifications;
+      updateBellBadge();
+    }
+
     renderStudentInfo(currentStudent, currentTelemetry);
 
     const domLower = String(currentStudent?.domainName || '').toLowerCase();
@@ -116,6 +122,7 @@ async function initDashboard() {
       : (domLower.includes('marketing') || domLower.includes('business') || domLower.includes('operations') ? 'nontech-marketing' : 'tech-web');
 
     loadSyllabusTrack(initialTrack);
+    loadNotifications();
   } catch (err) {
     console.error('[Dashboard Boot Error]', err);
     const h = document.getElementById('welcome-heading');
@@ -1395,11 +1402,165 @@ function closeCertFullscreen() {
   document.body.style.overflow = '';
 }
 
+// ===================================================================
+// COHORT BROADCASTS & ANNOUNCEMENTS
+// ===================================================================
+function getReadNotificationIds() {
+  try {
+    return JSON.parse(localStorage.getItem('pgi_read_broadcasts') || '[]');
+  } catch {
+    return [];
+  }
+}
+
+function updateBellBadge() {
+  const readIds = new Set(getReadNotificationIds().map(String));
+  const unreadCount = cachedNotifications.filter(n => !readIds.has(String(n.id || ''))).length;
+
+  const bellBadge = document.getElementById('hub-bell-badge');
+  if (bellBadge) {
+    if (unreadCount > 0) {
+      bellBadge.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
+      bellBadge.style.display = 'inline-flex';
+    } else {
+      bellBadge.style.display = 'none';
+    }
+  }
+
+  const heroBadge = document.getElementById('hero-broadcast-count');
+  if (heroBadge) {
+    if (unreadCount > 0) {
+      heroBadge.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
+      heroBadge.style.display = 'inline-flex';
+    } else {
+      heroBadge.style.display = 'none';
+    }
+  }
+}
+
+function markAllBroadcastsRead() {
+  const allIds = cachedNotifications.map(n => String(n.id || '')).filter(Boolean);
+  try {
+    localStorage.setItem('pgi_read_broadcasts', JSON.stringify(allIds));
+  } catch {}
+  updateBellBadge();
+}
+
+function formatBroadcastDate(d) {
+  if (!d) return 'Recent';
+  try {
+    const dt = new Date(d);
+    if (isNaN(dt.getTime())) return String(d);
+    return dt.toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    }) + ', ' + dt.toLocaleTimeString('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true
+    });
+  } catch {
+    return String(d);
+  }
+}
+
+function renderBroadcastList() {
+  const container = document.getElementById('broadcastModalBody');
+  const countPill = document.getElementById('bcast-count-pill');
+  if (countPill) {
+    const count = cachedNotifications.length;
+    countPill.textContent = `${count} Announcement${count === 1 ? '' : 's'}`;
+  }
+  if (!container) return;
+
+  if (!cachedNotifications || cachedNotifications.length === 0) {
+    container.innerHTML = `
+      <div class="bcast-empty">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+          <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+        </svg>
+        <h4>No announcements posted yet</h4>
+        <p>Important cohort alerts and schedules will be published here.</p>
+      </div>
+    `;
+    return;
+  }
+
+  const html = cachedNotifications.map(item => {
+    const p = String(item.priority || 'normal').toLowerCase();
+    const priorityClass = p === 'urgent' ? 'urgent' : (p === 'high' ? 'high' : 'normal');
+    const priorityLabel = p === 'urgent' ? 'URGENT' : (p === 'high' ? 'HIGH' : 'NOTICE');
+    const trackLabel = item.target_track && item.target_track !== 'all' ? escHtml(item.target_track) : 'All Interns';
+    const timeStr = formatBroadcastDate(item.created_at);
+
+    return `
+      <article class="bcast-card priority-${priorityClass}">
+        <div class="bcast-card-meta">
+          <span class="bcast-priority-tag ${priorityClass}">${priorityLabel}</span>
+          <span class="bcast-track-tag">${trackLabel}</span>
+          <span class="bcast-time-tag">${escHtml(timeStr)}</span>
+        </div>
+        <h4 class="bcast-title">${escHtml(item.title || 'Cohort Announcement')}</h4>
+        <div class="bcast-text">${escHtml(item.message || '')}</div>
+      </article>
+    `;
+  }).join('');
+
+  container.innerHTML = html;
+}
+
+async function loadNotifications() {
+  try {
+    const res = await fetch('/api/student/notifications', { headers: getHeaders() });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (Array.isArray(data?.notifications)) {
+      cachedNotifications = data.notifications;
+      updateBellBadge();
+      const bModal = document.getElementById('broadcastModal');
+      if (bModal && !bModal.classList.contains('hidden')) {
+        renderBroadcastList();
+      }
+    }
+  } catch (err) {
+    console.warn('[Notifications Load Warning]', err);
+  }
+}
+
+function openBroadcastModal() {
+  const modal = document.getElementById('broadcastModal');
+  if (!modal) return;
+  modal.classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+  renderBroadcastList();
+  markAllBroadcastsRead();
+  if (!cachedNotifications.length) {
+    loadNotifications();
+  }
+}
+
+function closeBroadcastModal() {
+  const modal = document.getElementById('broadcastModal');
+  if (!modal) return;
+  modal.classList.add('hidden');
+  document.body.style.overflow = '';
+}
+
+window.openBroadcastModal = openBroadcastModal;
+window.closeBroadcastModal = closeBroadcastModal;
+window.markAllBroadcastsRead = markAllBroadcastsRead;
+
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
-    const modal = document.getElementById('certFullModal');
-    if (modal && !modal.classList.contains('hidden')) {
+    const certModal = document.getElementById('certFullModal');
+    if (certModal && !certModal.classList.contains('hidden')) {
       closeCertFullscreen();
+    }
+    const bModal = document.getElementById('broadcastModal');
+    if (bModal && !bModal.classList.contains('hidden')) {
+      closeBroadcastModal();
     }
   }
 });

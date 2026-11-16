@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { sendPasswordResetEmail } from './email.js';
 import { buildProjectReportPDF } from './project_report.js';
 import { buildCertificatePDF } from './certificate.js';
+import { localNotifications } from './admin.js';
 import {
   SYLLABUS_TRACKS,
   normalizeLoginPassword,
@@ -771,6 +772,13 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
         ? 'Submitted'
         : (capstoneTask?.status === 'draft' ? 'Draft Saved' : 'Pending'));
 
+    let notificationsList = [];
+    try {
+      const { data } = await db.from('notifications').select('*').order('created_at', { ascending: false });
+      if (data && data.length) notificationsList = data;
+    } catch {}
+    if (!notificationsList.length) notificationsList = localNotifications;
+
     res.json({
       student: {
         id: u,
@@ -823,8 +831,22 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
         certificateIssued: Boolean(cert),
         certificateStatus: cert ? 'Issued' : (completedHours >= 30 && (attendancePct ?? 0) >= 75 ? 'Eligible for Issuance' : 'In Progress'),
         certificateId: cert?.certificate_id || null
-      }
+      },
+      notifications: notificationsList
     });
+  }));
+
+  // ===================================================================
+  // NOTIFICATIONS & BROADCASTS FOR STUDENTS
+  // ===================================================================
+  app.get('/api/student/notifications', auth, portalAuth, wrap(async (_req, res) => {
+    let list = [];
+    try {
+      const { data } = await db.from('notifications').select('*').order('created_at', { ascending: false });
+      if (data && data.length) list = data;
+    } catch {}
+    if (!list.length) list = localNotifications;
+    res.json({ ok: true, notifications: list });
   }));
 
   // ===================================================================

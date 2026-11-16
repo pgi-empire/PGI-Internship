@@ -376,6 +376,16 @@ test('dashboard, syllabus, certificates & mode use paid enrollment track and sin
     assert.equal(dash.student.timing, '9 AM–6 PM');
     assert.equal(dash.student.modeDisplay, 'Mode: Offline | Timing: 9 AM–6 PM');
     assert.equal(dash.student.modeDisplay.includes('Online'), false);
+    assert.ok(Array.isArray(dash.notifications));
+    assert.ok(dash.notifications.length >= 1);
+    assert.ok(dash.notifications.some(n => n.title.includes('Orientation') || n.title.includes('Notice') || n.title.includes('Winter')));
+
+    const notifsRes = await fetch(`${base}/api/student/notifications`, { headers: hdrs });
+    assert.equal(notifsRes.status, 200);
+    const notifsData = await notifsRes.json();
+    assert.equal(notifsData.ok, true);
+    assert.ok(Array.isArray(notifsData.notifications));
+    assert.ok(notifsData.notifications.length >= 1);
 
     const syl = await (await fetch(`${base}/api/student/syllabus`, { headers: hdrs })).json();
     assert.equal(syl.enrolledDomain, 'Marketing');
