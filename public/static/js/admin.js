@@ -3970,30 +3970,34 @@ async function loadMentorsView() {
             <span class="pill blue">Visible in Student Portal</span>
           </div>
           <form onsubmit="event.preventDefault(); sendNotificationSubmit();">
-            <label class="f-lbl" for="n-title">Announcement Title *</label>
-            <input id="n-title" class="f-ctrl" type="text" placeholder="e.g. Week 2 Live Project Review Schedule" required>
-            <div class="adm-form-2col" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;">
+            <div style="margin-bottom:12px;">
+              <label class="f-lbl" for="n-title">Announcement Title *</label>
+              <input id="n-title" class="f-ctrl" type="text" placeholder="e.g. Week 2 Live Project Review Schedule" required style="line-height:1.5;">
+            </div>
+            <div class="adm-form-2col" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:12px;">
               <div>
                 <label class="f-lbl" for="n-target">Target Cohort / Track</label>
-                <select id="n-target" class="f-ctrl">
+                <select id="n-target" class="f-ctrl" style="margin-bottom:0;line-height:1.5;">
                   <option value="All">All Interns</option>
                   <option value="Online">Online Track</option>
                   <option value="Offline">Offline Track</option>
-                  <option value="Core">Core Tracks</option>
-                  <option value="Special">Special Tracks</option>
+                  <option value="Technical">Technical Tracks</option>
+                  <option value="Non-Technical">Non-Technical Tracks</option>
                 </select>
               </div>
               <div>
                 <label class="f-lbl" for="n-prio">Priority</label>
-                <select id="n-prio" class="f-ctrl">
+                <select id="n-prio" class="f-ctrl" style="margin-bottom:0;line-height:1.5;">
                   <option value="normal">Normal</option>
                   <option value="high">High</option>
                   <option value="urgent">Urgent</option>
                 </select>
               </div>
             </div>
-            <label class="f-lbl" for="n-msg">Message *</label>
-            <textarea id="n-msg" class="f-ctrl" rows="3" placeholder="Write announcement details for candidates..." required></textarea>
+            <div style="margin-bottom:14px;">
+              <label class="f-lbl" for="n-msg">Message *</label>
+              <textarea id="n-msg" class="f-ctrl" rows="6" placeholder="Write announcement details for candidates..." required style="min-height:140px;line-height:1.6;resize:vertical;"></textarea>
+            </div>
             <button type="submit" class="btn btn-green">Send Broadcast</button>
           </form>
         </section>
@@ -4002,15 +4006,15 @@ async function loadMentorsView() {
           <div class="adm-panel-head">
             <h3>Published Broadcast History (${notifs.length})</h3>
           </div>
-          <div style="display:grid;gap:10px;max-height:420px;overflow-y:auto;">
+          <div style="display:grid;gap:12px;max-height:520px;overflow-y:auto;padding-right:4px;">
             ${notifs.length ? notifs.map(n => `
-              <div style="border:1px solid var(--adm-line);border-radius:11px;padding:12px;background:#F8FAFC;">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
-                  <strong>${escHtml(n.title)}</strong>
+              <div style="border:1px solid var(--adm-line);border-radius:11px;padding:14px;background:#F8FAFC;">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:8px;">
+                  <strong style="font-size:0.95rem;color:var(--adm-navy);">${escHtml(n.title)}</strong>
                   ${pillBadge(n.priority || 'normal')}
                 </div>
-                <p style="margin:0 0 6px;font-size:0.92rem;color:var(--adm-slate);">${escHtml(n.message)}</p>
-                <div style="font-size:0.84rem;color:var(--adm-muted);">Target: ${escHtml(n.target_track || n.targetTrack || 'All')} · ${fmtDate(n.created_at, true)}</div>
+                <div style="margin:6px 0 10px;font-size:0.89rem;color:var(--adm-slate);line-height:1.65;white-space:pre-wrap;word-break:break-word;">${escHtml(n.message)}</div>
+                <div style="font-size:0.82rem;color:var(--adm-muted);border-top:1px solid #E2E8F0;padding-top:6px;">Target: ${escHtml(n.target_track || n.targetTrack || 'All')} &bull; ${fmtDate(n.created_at, true)}</div>
               </div>`).join('') : '<p style="color:var(--adm-muted);">No announcements sent yet.</p>'}
           </div>
         </section>
@@ -4108,12 +4112,14 @@ async function loadMentorsView() {
           <button type="button" class="btn btn-outline btn-sm" onclick="switchSubTab('mentors','broadcasts')">History (${notifs.length}) &rarr;</button>
         </div>
         <form onsubmit="event.preventDefault(); sendNotificationSubmit();">
-          <label class="f-lbl" for="n-title">Announcement Title *</label>
-          <input id="n-title" class="f-ctrl" type="text" placeholder="e.g. Mentor Doubt Clearing Session — 6:00 PM IST" required>
-          <div class="adm-form-2col" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;">
+          <div style="margin-bottom:10px;">
+            <label class="f-lbl" for="n-title">Announcement Title *</label>
+            <input id="n-title" class="f-ctrl" type="text" placeholder="e.g. Mentor Doubt Clearing Session — 6:00 PM IST" required style="line-height:1.5;">
+          </div>
+          <div class="adm-form-2col" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:10px;">
             <div>
               <label class="f-lbl" for="n-target">Target Cohort</label>
-              <select id="n-target" class="f-ctrl">
+              <select id="n-target" class="f-ctrl" style="margin-bottom:0;line-height:1.5;">
                 <option value="All">All Interns</option>
                 <option value="Online">Online Track</option>
                 <option value="Offline">Offline Track</option>
@@ -4123,15 +4129,17 @@ async function loadMentorsView() {
             </div>
             <div>
               <label class="f-lbl" for="n-prio">Priority</label>
-              <select id="n-prio" class="f-ctrl">
+              <select id="n-prio" class="f-ctrl" style="margin-bottom:0;line-height:1.5;">
                 <option value="normal">Normal</option>
                 <option value="high">High</option>
                 <option value="urgent">Urgent</option>
               </select>
             </div>
           </div>
-          <label class="f-lbl" for="n-msg">Message *</label>
-          <textarea id="n-msg" class="f-ctrl" rows="2" placeholder="Notice visible across Student Portal..." required></textarea>
+          <div style="margin-bottom:12px;">
+            <label class="f-lbl" for="n-msg">Message *</label>
+            <textarea id="n-msg" class="f-ctrl" rows="4" placeholder="Notice visible across Student Portal..." required style="min-height:90px;line-height:1.55;resize:vertical;"></textarea>
+          </div>
           <button type="submit" class="btn btn-green btn-sm">Send Broadcast</button>
         </form>
       </section>
