@@ -401,6 +401,12 @@
           </div>
           <h1 id="sl-title">Student Portal Sign In</h1>
           <p>Paid fellows only &mdash; copy &amp; paste your <strong>Private Key (Student ID)</strong> and <strong>Secret Key</strong> issued after payment.</p>
+          <div style="margin-top:10px;">
+            <button type="button" class="btn-demo-quickfill" onclick="fillDemoCredentials()" style="background:#F0FDF4;border:1px solid #86EFAC;color:#15803D;padding:5px 12px;border-radius:999px;font-size:0.74rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px;transition:all 0.15s ease;" onmouseover="this.style.background='#DCFCE7'" onmouseout="this.style.background='#F0FDF4'">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/></svg>
+              <span>Demo Preview: Click to auto-fill test credentials</span>
+            </button>
+          </div>
         </div>
 
         <form id="student-login-form" onsubmit="event.preventDefault(); doStudentLogin();">
@@ -633,6 +639,13 @@
   </footer>
 
   <script>
+    function fillDemoCredentials() {
+      const idEl = document.getElementById('student-identifier');
+      const pwEl = document.getElementById('student-password');
+      if (idEl) idEl.value = 'PGI-S26-DEMO';
+      if (pwEl) pwEl.value = 'PGI-DEMO!2026';
+    }
+
     function showPanel(panelId) {
       document.querySelectorAll('#panel-login, #panel-forgot, #panel-reset').forEach(el => el.classList.add('hidden'));
       const target = document.getElementById(panelId);
