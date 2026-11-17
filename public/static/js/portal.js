@@ -2138,9 +2138,18 @@
             verifyPayment(resp, chosenMethodLabel);
           },
           modal: {
-            ondismiss: () => {
-              msg('cm-msg', 'Payment window closed. You can switch method or retry below.');
-              payBtn.disabled = false;
+            ondismiss: async () => {
+              // On mobile UPI intent payments, modal closes when returning from UPI app;
+              // trigger boot() immediately so server auto-reconciles any captured payment
+              msg('cm-msg', 'Checking payment confirmation…', true);
+              try {
+                window.__pgiBootPromise = null;
+                window.__pgiBootToken = null;
+                await boot();
+              } catch {
+                msg('cm-msg', 'Payment window closed. You can switch method or retry below.');
+                payBtn.disabled = false;
+              }
             }
           }
         });

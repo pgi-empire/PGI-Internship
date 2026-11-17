@@ -22,7 +22,7 @@ import { buildOfferPDF, offerId } from './offer.js';
 import { buildReceiptPDF, receiptId } from './receipt.js';
 import { sendEnrollmentReceiptEmail } from './email.js';
 import { batchTools } from './batches.js';
-import { createOrder, fetchPayment, verifySignature, verifyWebhook } from './razorpay.js';
+import { createOrder, fetchPayment, fetchOrderPayments, verifySignature, verifyWebhook } from './razorpay.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -205,6 +205,12 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
         delete legacyRecord.mode;
         res = await db.from('enrollments').insert(legacyRecord).select().single();
       }
+      // If the unique index enrollments_single_use_coupon_idx is triggered on multi-member/reusable coupons,
+      // fallback to inserting with coupon_id: null while preserving coupon_code:
+      if (res.error && (res.error.code === '23505' || String(res.error.message || '').includes('enrollments_single_use_coupon_idx'))) {
+        const multiRecord = { ...enrRecord, coupon_id: null };
+        res = await db.from('enrollments').insert(multiRecord).select().single();
+      }
       if (!res.error && res.data) {
         enr = {
           ...res.data,
@@ -212,10 +218,8 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
           coupon_code: res.data.coupon_code ?? coupon.code,
           mode: res.data.mode || chosenModeInfo.mode
         };
-      } else if (!testTx) {
-        const { data: ex } = await db.from('enrollments').select('*').eq('coupon_id', coupon.id).maybeSingle();
-        if (ex) enr = ex;
       } else {
+        // ALWAYS check for existing enrollment by user_id to prevent claiming another candidate's enrollment
         const { data: exUser } = await db.from('enrollments').select('*').eq('user_id', userId).maybeSingle();
         if (exUser) enr = { ...exUser, is_test: exUser.is_test ?? testTx, coupon_code: exUser.coupon_code ?? coupon.code };
       }
@@ -232,9 +236,15 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
     // Mark normal single-use coupon as redeemed or increment usage count for reusable/limited coupons
     if (!testCoupon && !coupon._virtual) {
       try {
-        const nextTimesUsed = (Number(coupon.times_used) || 0) + 1;
-        const maxUses = Number(coupon.max_uses ?? (coupon.is_reusable ? Infinity : 1));
-        const shouldRedeem = !coupon.is_reusable && (maxUses <= 1 || nextTimesUsed >= maxUses);
+        let freshCoupon = coupon;
+        try {
+          const { data: cRow } = await db.from('scholarship_coupons').select('*').eq('id', coupon.id).maybeSingle();
+          if (cRow) freshCoupon = cRow;
+        } catch {}
+
+        const nextTimesUsed = (Number(freshCoupon.times_used) || 0) + 1;
+        const maxUses = Number(freshCoupon.max_uses ?? (freshCoupon.is_reusable ? Infinity : 1));
+        const shouldRedeem = !freshCoupon.is_reusable && (maxUses <= 1 || nextTimesUsed >= maxUses);
 
         const updatePayload = {
           redeemed_at: new Date().toISOString(),
@@ -243,7 +253,7 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
         if (shouldRedeem) {
           updatePayload.status = 'redeemed';
         }
-        if (coupon.max_uses !== undefined || coupon.times_used !== undefined) {
+        if (freshCoupon.max_uses !== undefined || freshCoupon.times_used !== undefined) {
           updatePayload.times_used = nextTimesUsed;
         }
 
@@ -523,12 +533,12 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
       try {
         const { data: ex } = await db.from('enrollments')
           .select('*, courses(title,description,duration,skills,benefits,access_url)')
-          .eq('payment_order_id', order.id)
+          .or(`payment_order_id.eq.${order.id},user_id.eq.${order.user_id}`)
           .maybeSingle();
         if (ex) return ex;
       } catch {}
       for (const en of localEnrollments.values()) {
-        if (en.payment_order_id === order.id) return en;
+        if (en.payment_order_id === order.id || en.user_id === order.user_id) return en;
       }
       return null;
     }
@@ -576,6 +586,10 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
       batchId: resolvedBatchId,
       isTest: orderIsTest
     });
+
+    if (enr && portalPassword) {
+      enr._portalPassword = portalPassword;
+    }
 
     // 7. Dispatch credentials and payment receipt email
     if (userEmail) {
@@ -812,6 +826,69 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
     }).send(pdfBuf);
   }));
 
+  async function autoReconcileUserPayments(userId) {
+    if (!userId) return null;
+
+    // 1. If an order is already marked 'paid' in DB or local store, ensure enrollment is completed
+    try {
+      const { data: paidOrders } = await db
+        .from('payment_orders')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('status', 'paid')
+        .order('paid_at', { ascending: false })
+        .limit(3);
+      if (paidOrders && paidOrders.length) {
+        for (const po of paidOrders) {
+          const { data: existingEnr } = await db
+            .from('enrollments')
+            .select('*, courses(title,description,duration,skills,benefits,access_url)')
+            .eq('user_id', userId)
+            .maybeSingle();
+          if (existingEnr) return existingEnr;
+          if (po.razorpay_payment_id) {
+            const reEnr = await completePaid(po, po.razorpay_payment_id);
+            if (reEnr) return reEnr;
+          }
+        }
+      }
+    } catch {}
+
+    // 2. Query Razorpay API for open 'created' orders to check if candidate paid via mobile UPI Intent
+    if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) return null;
+
+    try {
+      const { data: openOrders } = await db
+        .from('payment_orders')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('status', 'created')
+        .order('created_at', { ascending: false })
+        .limit(5);
+
+      if (!openOrders || !openOrders.length) return null;
+
+      for (const order of openOrders) {
+        if (!order.razorpay_order_id) continue;
+        try {
+          const paymentsData = await fetchOrderPayments(order.razorpay_order_id);
+          const payments = paymentsData?.items || [];
+          const captured = payments.find(p => p.status === 'captured');
+          if (captured) {
+            console.log(`[Auto-Reconcile] Detected captured payment ${captured.id} for order ${order.razorpay_order_id}. Completing paid enrollment for user ${userId}...`);
+            const enr = await completePaid(order, captured.id);
+            if (enr) return enr;
+          }
+        } catch (err) {
+          console.warn(`[Auto-Reconcile] order check failed (${order.razorpay_order_id}):`, err?.message || err);
+        }
+      }
+    } catch (e) {
+      console.warn('[Auto-Reconcile] query error:', e?.message || e);
+    }
+    return null;
+  }
+
   async function buildDashboardPayload(user, pre = {}) {
     const u = user.id;
     let b = pre.batch !== undefined ? pre.batch : null;
@@ -842,6 +919,17 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
         for (const e of localEnrollments.values()) {
           if (e.user_id === u) { enr = e; break; }
         }
+      }
+    }
+
+    if (!enr && !pre.prefetched) {
+      const reconciled = await autoReconcileUserPayments(u);
+      if (reconciled) {
+        enr = reconciled;
+        try {
+          const { data: pData } = await db.from('profiles').select('full_name,phone,student_id').eq('id', u).single();
+          if (pData) prof = pData;
+        } catch {}
       }
     }
     if (!coup && enr) {
