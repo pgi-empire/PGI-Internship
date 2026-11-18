@@ -4464,7 +4464,7 @@ async function loadMessagesView() {
           <span class="adm-sync-note">&bull; Dual Stream Active</span>
         </div>
         <h2>Messages</h2>
-        <p>Broadcast announcements to all enrolled fellows across 13 domains, or message interns 1-on-1 privately.</p>
+        <p>Broadcast announcements to all enrolled interns across 13 domains, or message interns 1-on-1 privately.</p>
       </div>
       <div class="adm-hero-actions">
         <button type="button" class="btn ${sub === 'community' ? 'btn-green' : 'btn-outline'} btn-sm" onclick="switchSubTab('messages', 'community')">Cohort Community Channel</button>
@@ -4548,7 +4548,7 @@ async function renderAdminCommunityView(tabsHtml) {
     ? list.map(m => renderAdminMsgBubble(m)).join('')
     : `<div style="text-align:center;padding:48px 16px;color:var(--adm-muted);">
         <p style="margin:0 0 6px;font-weight:600;color:var(--adm-navy);">No messages in the cohort community yet.</p>
-        <p style="margin:0;font-size:0.84rem;">Broadcast an announcement or greeting below to open the conversation with all enrolled fellows.</p>
+        <p style="margin:0;font-size:0.84rem;">Broadcast an announcement or greeting below to open the conversation with all enrolled interns.</p>
       </div>`;
 
   $('admin-view').innerHTML = `
@@ -4653,7 +4653,7 @@ async function renderAdminDirectView(tabsHtml) {
         <div class="adm-msg-threads-header">
           <div style="display:flex;align-items:center;justify-content:space-between;">
             <strong style="color:var(--adm-navy);font-size:0.92rem;">Intern Conversations</strong>
-            <span class="adm-badge" style="background:#F1F5F9;color:#334155;" id="adm-threads-count">${threads.length} Fellows</span>
+            <span class="adm-badge" style="background:#F1F5F9;color:#334155;" id="adm-threads-count">${threads.length} Interns</span>
           </div>
           <div class="adm-msg-search-box">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>

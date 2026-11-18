@@ -12,7 +12,7 @@ export const sharedMessages = [
     senderRole: 'admin',
     studentId: null,
     trackTitle: 'Winter Cohort 2026',
-    content: 'Welcome to the Winter Internship Cohort Community! Use this channel to connect with fellow interns across all 13 technical and non-technical tracks, discuss projects, and collaborate. For private assistance or queries, switch to Private Admin Chat anytime.',
+    content: 'Welcome to the Winter Internship Cohort Community! Use this channel to connect with interns across all 13 technical and non-technical tracks, discuss projects, and collaborate. For private assistance or queries, switch to Private Admin Chat anytime.',
     createdAt: new Date(Date.now() - 3600000 * 48).toISOString()
   }
 ];
@@ -175,7 +175,7 @@ export function registerMessagesRoutes(app, { db, auth, wrap, fail, portalAuth, 
           return {
             userId: e.user_id,
             studentId: e.student_id,
-            fullName: e.profiles?.full_name || appInfo?.full_name || 'Enrolled Fellow',
+            fullName: e.profiles?.full_name || appInfo?.full_name || 'Enrolled Intern',
             phone: e.profiles?.phone || appInfo?.phone || '',
             courseTitle: e.courses?.title || appInfo?.domain_name || 'Winter Internship',
             mode: e.mode || appInfo?.mode || 'Offline'

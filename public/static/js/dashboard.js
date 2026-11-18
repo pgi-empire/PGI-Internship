@@ -1754,7 +1754,7 @@ function switchMessagesChannel(ch) {
 
   if (currentMessagesChannel === 'community') {
     if (pill) { pill.textContent = 'Cohort Community'; pill.className = 'hub-pill green'; }
-    if (desc) desc.textContent = 'Connect with all fellows in your winter cohort and collaborate on internship tasks.';
+    if (desc) desc.textContent = 'Connect with all interns in your winter cohort and collaborate on internship tasks.';
     if (input) input.placeholder = 'Type a message to the cohort community...';
   } else {
     if (pill) { pill.textContent = 'Private with Admin'; pill.className = 'hub-pill gold'; }
