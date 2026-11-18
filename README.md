@@ -78,3 +78,64 @@ All assets live under `public/static/` (see `CREDITS.md` for licenses):
 - **Glacier Ice PBR Textures:** Replace `public/static/textures/ice/*.webp` (`ice_color.webp`, `ice_normal.webp`, `ice_roughness.webp`, `ice_bump.webp`) and 1K mobile variants under `public/static/textures/ice/1k/`.
 - **Environment HDRI:** Replace `public/static/hdr/blue_lagoon_night_1k.hdr`.
 - **Sound Effects (off by default):** Replace `public/static/audio/impact-thud.mp3`, `ice-crack.mp3`, `ice-creak.mp3`, and `ice-shatter.mp3` (keep each `< 150 KB`).
+
+## Unified Dashboard Stats (`GET /api/dashboard-stats`)
+
+Secure, read-only aggregate metrics endpoint for the Unified Dashboard.
+
+### Setup & Key Generation
+Generate a secure 32-byte (64-character hex) key:
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+Set the following environment variables in Render (or `server/.env`):
+- `DASHBOARD_KEY`: The generated 64-character secret key.
+- `ADMIN_PUBLIC_URL`: The public URL to the admin dashboard (e.g. `https://internship.plantgreeninertia.com/admin.html`).
+
+### Security Features
+- **Timing-Safe Auth:** Requires header `x-dashboard-key` matching `DASHBOARD_KEY` via `crypto.timingSafeEqual`. Missing or invalid key immediately returns `401 Unauthorized` with an empty body.
+- **Server-to-Server Only:** Excluded from client-side UI and CORS allowlists. Rate-limited to 30 requests/minute.
+- **Privacy & Aggregates:** Returns counts and sums only. Never exposes or logs PII, student names, emails, phone numbers, payment IDs, card/UPI info, assessment answers, or the secret key.
+- **Caching & Resilience:** Cached in-memory for 30 seconds. If an individual database query fails, that field returns `null` instead of causing a 500 error.
+
+### Verification & curl Examples
+
+1. **No key provided (returns 401 with empty body):**
+   ```bash
+   curl -i -s http://localhost:8787/api/dashboard-stats
+   ```
+   *Expected Response:*
+   ```http
+   HTTP/1.1 401 Unauthorized
+   ```
+
+2. **Wrong key provided (returns 401 with empty body):**
+   ```bash
+   curl -i -s -H "x-dashboard-key: invalid_key_attempt" http://localhost:8787/api/dashboard-stats
+   ```
+   *Expected Response:*
+   ```http
+   HTTP/1.1 401 Unauthorized
+   ```
+
+3. **Correct key provided (returns 200 with JSON stats):**
+   ```bash
+   curl -i -s -H "x-dashboard-key: <DASHBOARD_KEY>" http://localhost:8787/api/dashboard-stats
+   ```
+   *Expected Response:*
+   ```json
+   {
+     "project": "winter",
+     "stats": {
+       "registered_interns": 196,
+       "active_interns": 39,
+       "assessments_completed": 274,
+       "paid_scholarships": 21
+     },
+     "revenue_inr": 21088,
+     "admin_url": "https://internship.plantgreeninertia.com/admin.html",
+     "generated_at": "2026-11-18T08:18:43.174Z"
+   }
+   ```
+

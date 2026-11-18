@@ -8,6 +8,7 @@ import { mountAdmin } from './admin.js';
 import { createClient } from '@supabase/supabase-js';
 import { registerPayments } from './payments.js';
 import { registerStudentRoutes } from './student.js';
+import { registerDashboardStats } from './dashboard-stats.js';
 import { batchTools } from './batches.js';
 import { tierFor, winterTierFor, winterPayablePaise, payablePaise, scorePercent, shuffle, pickQuestions, makeCouponCode, couponState, validateAnswer, BASE_PRICE_PAISE, WINTER_PRICE_PAISE, VIOLATION_TYPES, violationDecision, MAX_WARNINGS, STATUS_TEXT, ADVISORY_TYPES, MAX_SNAPSHOTS, ADVISORY_GAP_MS, cleanSnapshot, calculateAssessmentScore, canRequestExtension, parseDobCredentials, isTestCoupon, isTestCouponEnabled, isTestCouponExplicitlyDisabled, TEST_COUPON_CODE, sharedSupportTickets, assessAssessmentDevice, normalizeClientDeviceSignals, sharedDevicePolicyState, resolvePublicBaseUrl, resolveAssessmentCategory, resolveModeAndTiming, filterAndSortOfficialCourses } from './logic.js';
 import { validateCouponCode } from './test-coupon.js';
@@ -30,7 +31,7 @@ app.use((req, res, next) => {
 const hits = new Map(), SENSITIVE = /^\/api\/(profile|attempts\/start|checkout\/create|checkout\/verify|attempts\/[^/]+\/share|applications|contact)$/;
 setInterval(() => { const n = Date.now(); for (const [k, v] of hits) if (v.reset < n) hits.delete(k); }, 60e3).unref();
 app.use('/api', (req, res, next) => {
-  if (req.path === '/webhooks/razorpay' || req.path === '/checkout/failed') return next();
+  if (req.path === '/webhooks/razorpay' || req.path === '/checkout/failed' || req.path === '/dashboard-stats') return next();
   const sens = req.method === 'POST' && SENSITIVE.test('/api' + req.path), k = clientIp(req) + (sens ? '|s' : ''), n = Date.now(); let h = hits.get(k);
   if (!h || h.reset < n) hits.set(k, h = { c: 0, reset: n + 60e3 }); h.c++;
   if (h.c > (sens ? 20 : 240)) return res.status(429).set('Retry-After', '60').json({ error: 'Too many requests. Please wait a minute and try again.' });
@@ -1216,6 +1217,7 @@ app.get('/r/:token', wrap(async (req, res) => {
 
 const { buildDashboardPayload } = registerPayments(app, { db, auth, wrap, fail, localApplications });
 registerStudentRoutes(app, { db, auth, wrap, fail, localApplications, onAuth: cacheAuthUser });
+registerDashboardStats(app, { db });
 
 app.get('/api/portal/boot', auth, wrap(async (req, res) => {
   const u = req.user.id;
