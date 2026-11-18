@@ -43,6 +43,7 @@ const TAB_META = {
   curriculum:   { eyebrow: 'PROGRAM // 30H SYLLABUS & MODULES',     title: 'Modules & Curriculum',       loader: 'Loading 30-hour tracks & module syllabus...' },
   batches:      { eyebrow: 'COHORT SCHEDULING // INTAKES',          title: 'Batches',                    loader: 'Loading cohort batches & seat capacity...' },
   mentors:      { eyebrow: 'FACULTY // MENTORS & SUPPORT',          title: 'Mentors & Queries',          loader: 'Loading mentors, student queries & broadcasts...' },
+  messages:     { eyebrow: 'COMMUNICATIONS // LIVE COHORT CHAT & DIRECT MESSAGES', title: 'Messages', loader: 'Loading messages and intern conversations...' },
   settings:     { eyebrow: 'SYSTEM // CONFIG, FINANCE & AUDIT',     title: 'Platform Settings',          loader: 'Loading settings, payments, coupons & audit logs...' }
 };
 
@@ -65,6 +66,8 @@ const TAB_ALIAS = {
   queries:       { tab: 'mentors',     sub: 'queries' },
   notifications: { tab: 'mentors',     sub: 'broadcasts' },
   governance:    { tab: 'mentors',     sub: 'broadcasts' },
+  messages:      { tab: 'messages' },
+  chat:          { tab: 'messages' },
   settings:      { tab: 'settings' },
   exam:          { tab: 'settings',    sub: 'exam' },
   finance:       { tab: 'settings',    sub: 'payments' },
@@ -418,6 +421,11 @@ async function showTab(rawTab, explicitSubTab) {
   curTab = tab;
   if (sub) curSubTab[tab] = sub;
 
+  if (tab !== 'messages' && window.admMsgPollTimer) {
+    clearInterval(window.admMsgPollTimer);
+    window.admMsgPollTimer = null;
+  }
+
   toggleAdminDrawer(false);
   document.querySelectorAll('#admin-nav button[data-tab]').forEach(b => {
     b.classList.toggle('active', b.getAttribute('data-tab') === tab);
@@ -438,6 +446,7 @@ async function showTab(rawTab, explicitSubTab) {
     else if (tab === 'curriculum') await loadCurriculumView();
     else if (tab === 'batches') await loadBatchesView();
     else if (tab === 'mentors') await loadMentorsView();
+    else if (tab === 'messages') await loadMessagesView();
     else if (tab === 'settings') await loadSettingsView();
   } catch (err) {
     $('admin-view').innerHTML = `
@@ -4428,6 +4437,416 @@ async function sendNotificationSubmit() {
     await loadMentorsView();
   } catch (err) {
     showToast(err.message, true);
+  }
+}
+
+// ----------------------------------------------------------------------------
+// VIEW 8.5: Messages (Cohort Community Channel & Private Direct Intern Chat)
+// ----------------------------------------------------------------------------
+let admMsgThreadsCache = [];
+let admMsgActiveStudent = null;
+let admMsgSearchQuery = '';
+let admMsgCommunityCount = 0;
+let admMsgDirectCount = 0;
+
+async function loadMessagesView() {
+  const sub = curSubTab.messages || 'community';
+  curSubTab.messages = sub;
+
+  const tabsHtml = renderSubTabs('messages', [
+    { key: 'community', label: 'Cohort Community Channel' },
+    { key: 'direct', label: 'Private Direct Messages' }
+  ]);
+
+  if (window.admMsgPollTimer) {
+    clearInterval(window.admMsgPollTimer);
+    window.admMsgPollTimer = null;
+  }
+
+  if (sub === 'community') {
+    await renderAdminCommunityView(tabsHtml);
+  } else {
+    await renderAdminDirectView(tabsHtml);
+  }
+
+  // Auto-poll messages every 4 seconds while on messages tab
+  window.admMsgPollTimer = setInterval(async () => {
+    if (curTab !== 'messages') {
+      clearInterval(window.admMsgPollTimer);
+      window.admMsgPollTimer = null;
+      return;
+    }
+    const currentSub = curSubTab.messages || 'community';
+    if (currentSub === 'community') {
+      await pollAdminCommunityMessages();
+    } else if (currentSub === 'direct' && admMsgActiveStudent) {
+      await pollAdminDirectMessages();
+    }
+  }, 4000);
+}
+
+function renderAdminMsgBubble(m) {
+  const isAdm = m.senderRole === 'admin';
+  const roleBadge = isAdm
+    ? `<span class="adm-badge adm-badge-blue" style="font-size:0.64rem;padding:2px 6px;">ADMIN</span>`
+    : `<span class="adm-badge adm-badge-green" style="font-size:0.64rem;padding:2px 6px;">INTERN</span>`;
+  const timeStr = m.createdAt ? fmtDate(m.createdAt, true) : '';
+  const initials = isAdm ? 'AD' : getInitials(m.senderName || 'IN');
+  const trackChip = m.trackTitle ? `<span style="font-size:0.72rem;color:var(--adm-muted);">${escHtml(m.trackTitle)}</span>` : '';
+  const sidChip = (!isAdm && m.studentId) ? `<span style="font-family:'JetBrains Mono',monospace;font-size:0.72rem;background:#F1F5F9;padding:1px 5px;border-radius:4px;color:#334155;">${escHtml(m.studentId)}</span>` : '';
+
+  return `
+    <div class="adm-msg-bubble-wrap${isAdm ? ' is-mine' : ' is-intern'}">
+      <div class="adm-msg-avatar ${isAdm ? 'admin' : 'intern'}" title="${escHtml(m.senderName || '')}">${escHtml(initials)}</div>
+      <div style="display:flex;flex-direction:column;gap:3px;max-width:85%;">
+        <div style="display:flex;align-items:center;gap:6px;font-size:0.76rem;${isAdm ? 'justify-content:flex-end;' : ''}">
+          <strong style="color:var(--adm-navy);">${escHtml(m.senderName || (isAdm ? 'Admin' : 'Intern'))}</strong>
+          ${roleBadge}
+          ${sidChip}
+          ${trackChip}
+          <span style="color:var(--adm-muted);font-size:0.7rem;">${escHtml(timeStr)}</span>
+        </div>
+        <div class="adm-msg-bubble-content">
+          ${escHtml(m.content || '').replace(/\n/g, '<br>')}
+        </div>
+      </div>
+    </div>`;
+}
+
+async function renderAdminCommunityView(tabsHtml) {
+  let list = [];
+  try {
+    const res = await api('/api/admin/messages?channel=community');
+    list = res.messages || [];
+  } catch (err) {
+    list = [];
+  }
+  admMsgCommunityCount = list.length;
+
+  const bubblesHtml = list.length
+    ? list.map(m => renderAdminMsgBubble(m)).join('')
+    : `<div style="text-align:center;padding:48px 16px;color:var(--adm-muted);">
+        <p style="margin:0 0 6px;font-weight:600;color:var(--adm-navy);">No messages in the cohort community yet.</p>
+        <p style="margin:0;font-size:0.84rem;">Broadcast an announcement or greeting below to open the conversation with all enrolled fellows.</p>
+      </div>`;
+
+  $('admin-view').innerHTML = `
+    ${tabsHtml}
+    <div class="adm-panel" style="padding:0;overflow:hidden;margin-top:16px;">
+      <div class="adm-msg-chat-header">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <h3 style="margin:0;font-size:1.05rem;color:var(--adm-navy);">Winter Cohort Community Channel</h3>
+            <span class="adm-badge adm-badge-green" style="font-size:0.68rem;">LIVE FEED • ALL TRACKS</span>
+          </div>
+          <p style="margin:4px 0 0;font-size:0.82rem;color:var(--adm-muted);">Public discussion and announcements visible to all interns across 13 domains.</p>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span class="adm-badge" id="adm-comm-count-badge" style="background:#F1F5F9;color:#334155;">${list.length} message(s)</span>
+          <button type="button" class="btn btn-outline btn-sm" onclick="loadMessagesView()">Refresh</button>
+        </div>
+      </div>
+
+      <div class="adm-msg-stream" id="adm-community-feed">
+        ${bubblesHtml}
+      </div>
+
+      <form class="adm-msg-input-bar" onsubmit="event.preventDefault(); sendAdminCommunityMessage();">
+        <textarea id="adm-community-input" rows="2" placeholder="Broadcast a message or announcement to the entire cohort community... (Enter to send, Shift+Enter for new line)" onkeydown="if(event.key==='Enter' && !event.shiftKey){ event.preventDefault(); sendAdminCommunityMessage(); }"></textarea>
+        <button type="submit" class="btn btn-green" id="btn-adm-comm-send" style="padding:10px 18px;white-space:nowrap;">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:6px;"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          Broadcast
+        </button>
+      </form>
+    </div>`;
+
+  const feed = $('adm-community-feed');
+  if (feed) feed.scrollTop = feed.scrollHeight;
+}
+
+async function pollAdminCommunityMessages() {
+  const feed = $('adm-community-feed');
+  if (!feed) return;
+  try {
+    const res = await api('/api/admin/messages?channel=community');
+    const msgs = res.messages || [];
+    if (msgs.length !== admMsgCommunityCount) {
+      admMsgCommunityCount = msgs.length;
+      feed.innerHTML = msgs.map(m => renderAdminMsgBubble(m)).join('');
+      feed.scrollTop = feed.scrollHeight;
+      const countBadge = $('adm-comm-count-badge');
+      if (countBadge) countBadge.textContent = `${msgs.length} message(s)`;
+    }
+  } catch {}
+}
+
+async function sendAdminCommunityMessage() {
+  const input = $('adm-community-input');
+  if (!input) return;
+  const text = (input.value || '').trim();
+  if (!text) return;
+
+  const btn = $('btn-adm-comm-send');
+  if (btn) btn.disabled = true;
+
+  try {
+    await api('/api/admin/messages', {
+      method: 'POST',
+      body: JSON.stringify({
+        channel: 'community',
+        content: text
+      })
+    });
+    input.value = '';
+    showToast('Broadcast posted to Cohort Community.');
+    await pollAdminCommunityMessages();
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function renderAdminDirectView(tabsHtml) {
+  let threads = [];
+  try {
+    const res = await api('/api/admin/messages/threads');
+    threads = res.threads || [];
+  } catch (err) {
+    threads = [];
+  }
+  admMsgThreadsCache = threads;
+
+  if (admMsgActiveStudent) {
+    const fresh = threads.find(t => String(t.studentId || t.userId).toUpperCase() === String(admMsgActiveStudent.studentId || admMsgActiveStudent.userId).toUpperCase());
+    if (fresh) admMsgActiveStudent = fresh;
+  } else if (threads.length > 0) {
+    admMsgActiveStudent = threads[0];
+  }
+
+  $('admin-view').innerHTML = `
+    ${tabsHtml}
+    <div class="adm-msg-layout" style="margin-top:16px;">
+      <!-- Left Column: Intern Thread Directory -->
+      <div class="adm-msg-threads-pane">
+        <div class="adm-msg-threads-header">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <strong style="color:var(--adm-navy);font-size:0.92rem;">Intern Conversations</strong>
+            <span class="adm-badge" style="background:#F1F5F9;color:#334155;" id="adm-threads-count">${threads.length} Fellows</span>
+          </div>
+          <div class="adm-msg-search-box">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" id="adm-thread-search" placeholder="Search by name, student ID, track..." oninput="filterAdminThreads(this.value)" value="${escHtml(admMsgSearchQuery)}">
+          </div>
+        </div>
+        <div class="adm-msg-thread-list" id="adm-thread-list">
+          ${renderAdminThreadListItems(threads)}
+        </div>
+      </div>
+
+      <!-- Right Column: Active Direct Chat Stage -->
+      <div class="adm-msg-chat-pane" id="adm-direct-stage">
+        ${renderAdminDirectChatStageHtml()}
+      </div>
+    </div>`;
+
+  if (admMsgActiveStudent) {
+    await loadAdminDirectFeed(admMsgActiveStudent.studentId || admMsgActiveStudent.userId);
+  }
+}
+
+function renderAdminThreadListItems(threads) {
+  const q = (admMsgSearchQuery || '').toLowerCase().trim();
+  const filtered = q
+    ? threads.filter(t => (t.studentName || '').toLowerCase().includes(q) || (t.studentId || '').toLowerCase().includes(q) || (t.courseTitle || '').toLowerCase().includes(q))
+    : threads;
+
+  if (!filtered.length) {
+    return `<div style="text-align:center;padding:24px 12px;color:var(--adm-muted);font-size:0.82rem;">No matching intern conversations found.</div>`;
+  }
+
+  const activeKey = admMsgActiveStudent ? String(admMsgActiveStudent.studentId || admMsgActiveStudent.userId).toUpperCase() : '';
+
+  return filtered.map(t => {
+    const key = String(t.studentId || t.userId).toUpperCase();
+    const isActive = activeKey === key;
+    const initials = getInitials(t.studentName || 'IN');
+    const snippet = t.lastMessage ? escHtml(t.lastMessage).slice(0, 42) + (t.lastMessage.length > 42 ? '...' : '') : '<span style="color:#94A3B8;font-style:italic;">No messages yet</span>';
+    const timeStr = t.lastMessageAt ? fmtDate(t.lastMessageAt, true) : '';
+
+    return `
+      <button type="button" class="adm-msg-thread-item${isActive ? ' active' : ''}" onclick="selectAdminDirectThread('${escHtml(t.studentId || '')}','${escHtml(t.studentName || '')}','${escHtml(t.courseTitle || '')}','${escHtml(t.userId || '')}','${escHtml(t.phone || '')}')">
+        <div class="adm-msg-avatar intern">${escHtml(initials)}</div>
+        <div style="flex:1;min-width:0;text-align:left;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+            <strong style="color:var(--adm-navy);font-size:0.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(t.studentName || 'Intern')}</strong>
+            <span style="font-size:0.68rem;color:var(--adm-muted);white-space:nowrap;">${escHtml(timeStr)}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;margin:2px 0;">
+            <span style="font-family:'JetBrains Mono',monospace;font-size:0.68rem;background:#F1F5F9;padding:1px 4px;border-radius:3px;color:#334155;">${escHtml(t.studentId || 'ID Pending')}</span>
+            <span style="font-size:0.72rem;color:var(--adm-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(t.courseTitle || 'Winter Internship')}</span>
+          </div>
+          <div style="font-size:0.75rem;color:var(--adm-slate);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+            ${snippet}
+          </div>
+        </div>
+      </button>`;
+  }).join('');
+}
+
+function filterAdminThreads(query) {
+  admMsgSearchQuery = query || '';
+  const container = $('adm-thread-list');
+  if (container) {
+    container.innerHTML = renderAdminThreadListItems(admMsgThreadsCache);
+  }
+}
+
+function renderAdminDirectChatStageHtml() {
+  if (!admMsgActiveStudent) {
+    return `
+      <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;padding:40px;text-align:center;color:var(--adm-muted);">
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="margin-bottom:12px;color:#94A3B8;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <h4 style="margin:0 0 6px;color:var(--adm-navy);">No Intern Selected</h4>
+        <p style="margin:0;font-size:0.85rem;">Select an intern from the left roster to view message history and send a private direct message.</p>
+      </div>`;
+  }
+
+  const s = admMsgActiveStudent;
+  return `
+    <div class="adm-msg-chat-header">
+      <div style="display:flex;align-items:center;gap:12px;">
+        <div class="adm-msg-avatar intern" style="width:40px;height:40px;font-size:0.88rem;">${escHtml(getInitials(s.studentName || 'IN'))}</div>
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <h3 style="margin:0;font-size:1.02rem;color:var(--adm-navy);">${escHtml(s.studentName || 'Intern')}</h3>
+            <span class="adm-badge adm-badge-green" style="font-family:'JetBrains Mono',monospace;font-size:0.72rem;">${escHtml(s.studentId || 'ID Pending')}</span>
+            <span class="adm-badge adm-badge-blue" style="font-size:0.68rem;">PRIVATE DIRECT</span>
+          </div>
+          <div style="margin:3px 0 0;font-size:0.78rem;color:var(--adm-muted);display:flex;gap:10px;">
+            <span>${escHtml(s.courseTitle || 'Winter Internship')}</span>
+            ${s.phone ? `<span>Phone: ${escHtml(s.phone)}</span>` : ''}
+          </div>
+        </div>
+      </div>
+      <button type="button" class="btn btn-outline btn-sm" onclick="loadAdminDirectFeed('${escHtml(s.studentId || s.userId)}')">Refresh</button>
+    </div>
+
+    <div class="adm-msg-stream" id="adm-direct-feed">
+      <div style="text-align:center;padding:24px;color:var(--adm-muted);font-size:0.84rem;">Loading direct messages...</div>
+    </div>
+
+    <form class="adm-msg-input-bar" onsubmit="event.preventDefault(); sendAdminDirectMessage();">
+      <textarea id="adm-direct-input" rows="2" placeholder="Send a private direct message to ${escHtml(s.studentName || 'Intern')}... (Enter to send, Shift+Enter for new line)" onkeydown="if(event.key==='Enter' && !event.shiftKey){ event.preventDefault(); sendAdminDirectMessage(); }"></textarea>
+      <button type="submit" class="btn btn-green" id="btn-adm-direct-send" style="padding:10px 18px;white-space:nowrap;">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:6px;"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        Send Message
+      </button>
+    </form>`;
+}
+
+async function selectAdminDirectThread(studentId, studentName, courseTitle, userId, phone) {
+  admMsgActiveStudent = {
+    studentId,
+    studentName,
+    courseTitle,
+    userId,
+    phone
+  };
+
+  const stage = $('adm-direct-stage');
+  if (stage) stage.innerHTML = renderAdminDirectChatStageHtml();
+
+  const container = $('adm-thread-list');
+  if (container) container.innerHTML = renderAdminThreadListItems(admMsgThreadsCache);
+
+  await loadAdminDirectFeed(studentId || userId);
+}
+
+async function loadAdminDirectFeed(targetId) {
+  const feed = $('adm-direct-feed');
+  if (!feed || !targetId) return;
+
+  try {
+    const res = await api(`/api/admin/messages?channel=direct&studentId=${encodeURIComponent(targetId)}`);
+    const msgs = res.messages || [];
+    admMsgDirectCount = msgs.length;
+
+    if (!msgs.length) {
+      feed.innerHTML = `
+        <div style="text-align:center;padding:48px 16px;color:var(--adm-muted);">
+          <p style="margin:0 0 6px;font-weight:600;color:var(--adm-navy);">No direct messages yet.</p>
+          <p style="margin:0;font-size:0.84rem;">Send a private message to ${escHtml(admMsgActiveStudent?.studentName || 'this intern')} using the box below.</p>
+        </div>`;
+    } else {
+      feed.innerHTML = msgs.map(m => renderAdminMsgBubble(m)).join('');
+    }
+    feed.scrollTop = feed.scrollHeight;
+  } catch (err) {
+    feed.innerHTML = `<div style="text-align:center;padding:24px;color:var(--adm-red);">${escHtml(err.message)}</div>`;
+  }
+}
+
+async function pollAdminDirectMessages() {
+  const feed = $('adm-direct-feed');
+  if (!feed || !admMsgActiveStudent) return;
+  const targetId = admMsgActiveStudent.studentId || admMsgActiveStudent.userId;
+  if (!targetId) return;
+
+  try {
+    const res = await api(`/api/admin/messages?channel=direct&studentId=${encodeURIComponent(targetId)}`);
+    const msgs = res.messages || [];
+    if (msgs.length !== admMsgDirectCount) {
+      admMsgDirectCount = msgs.length;
+      feed.innerHTML = msgs.map(m => renderAdminMsgBubble(m)).join('');
+      feed.scrollTop = feed.scrollHeight;
+    }
+  } catch {}
+}
+
+async function sendAdminDirectMessage() {
+  if (!admMsgActiveStudent) {
+    showToast('Please select an intern to send a message to.', true);
+    return;
+  }
+
+  const input = $('adm-direct-input');
+  if (!input) return;
+  const text = (input.value || '').trim();
+  if (!text) return;
+
+  const btn = $('btn-adm-direct-send');
+  if (btn) btn.disabled = true;
+
+  try {
+    await api('/api/admin/messages', {
+      method: 'POST',
+      body: JSON.stringify({
+        channel: 'direct',
+        recipientId: admMsgActiveStudent.userId,
+        recipientStudentId: admMsgActiveStudent.studentId,
+        recipientName: admMsgActiveStudent.studentName,
+        content: text
+      })
+    });
+
+    input.value = '';
+    showToast(`Direct message sent to ${admMsgActiveStudent.studentName}.`);
+
+    // Update thread cache snippet
+    const thread = admMsgThreadsCache.find(t => String(t.studentId || t.userId).toUpperCase() === String(admMsgActiveStudent.studentId || admMsgActiveStudent.userId).toUpperCase());
+    if (thread) {
+      thread.lastMessage = text;
+      thread.lastMessageAt = new Date().toISOString();
+      const container = $('adm-thread-list');
+      if (container) container.innerHTML = renderAdminThreadListItems(admMsgThreadsCache);
+    }
+
+    await loadAdminDirectFeed(admMsgActiveStudent.studentId || admMsgActiveStudent.userId);
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 

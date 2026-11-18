@@ -73,6 +73,12 @@ function switchModule(modId) {
   if (modId === 'mentors') loadMentors();
   if (modId === 'certificates') loadCertificatesStatus();
   if (modId === 'support') loadSupportTickets();
+  if (modId === 'messages') {
+    loadMessagesModule();
+  } else if (messagesPollTimer) {
+    clearInterval(messagesPollTimer);
+    messagesPollTimer = null;
+  }
 }
 
 function logoutStudent() {
@@ -1725,6 +1731,157 @@ async function downloadReport() {
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   } catch (err) {
     alert(err.message);
+  }
+}
+
+// ===================================================================
+// 8. MESSAGES (COHORT COMMUNITY & PRIVATE ADMIN CHAT)
+// ===================================================================
+let currentMessagesChannel = 'community';
+let messagesPollTimer = null;
+let isFetchingMessages = false;
+
+function switchMessagesChannel(ch) {
+  currentMessagesChannel = ch === 'direct' ? 'direct' : 'community';
+  const btnComm = document.getElementById('btn-msg-community');
+  const btnDir = document.getElementById('btn-msg-direct');
+  const pill = document.getElementById('msg-active-channel-pill');
+  const desc = document.getElementById('msg-sub-desc');
+  const input = document.getElementById('msg-input-text');
+
+  if (btnComm) btnComm.classList.toggle('active', currentMessagesChannel === 'community');
+  if (btnDir) btnDir.classList.toggle('active', currentMessagesChannel === 'direct');
+
+  if (currentMessagesChannel === 'community') {
+    if (pill) { pill.textContent = 'Cohort Community'; pill.className = 'hub-pill green'; }
+    if (desc) desc.textContent = 'Connect with all fellows in your winter cohort and collaborate on internship tasks.';
+    if (input) input.placeholder = 'Type a message to the cohort community...';
+  } else {
+    if (pill) { pill.textContent = 'Private with Admin'; pill.className = 'hub-pill gold'; }
+    if (desc) desc.textContent = 'Private 1-on-1 direct channel with the program coordinator and administrator.';
+    if (input) input.placeholder = 'Type a private message to Program Coordinator...';
+  }
+
+  fetchAndRenderMessages(true);
+}
+
+function loadMessagesModule() {
+  fetchAndRenderMessages(true);
+  if (!messagesPollTimer) {
+    messagesPollTimer = setInterval(() => {
+      fetchAndRenderMessages(false);
+    }, 4000);
+  }
+}
+
+function formatMessageTime(isoStr) {
+  if (!isoStr) return '';
+  try {
+    const d = new Date(isoStr);
+    return d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+  } catch {
+    return '';
+  }
+}
+
+function getMessageInitials(name = '') {
+  const parts = String(name || '').trim().split(/\s+/);
+  if (!parts.length || !parts[0]) return 'IN';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+async function fetchAndRenderMessages(scrollToBottom = false) {
+  if (isFetchingMessages) return;
+  isFetchingMessages = true;
+  const container = document.getElementById('msg-feed-container');
+
+  try {
+    const res = await fetch(`/api/student/messages?channel=${currentMessagesChannel}`, { headers: getHeaders() });
+    if (!res.ok) return;
+    const data = await res.json();
+    const msgs = Array.isArray(data.messages) ? data.messages : [];
+
+    if (!container) return;
+
+    if (!msgs.length) {
+      container.innerHTML = `
+        <div style="text-align:center;padding:60px 20px;color:var(--hub-muted);">
+          <div style="width:48px;height:48px;margin:0 auto 12px;border-radius:999px;background:#F1F5F9;display:flex;align-items:center;justify-content:center;color:#64748B;">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          </div>
+          <strong style="display:block;font-size:0.95rem;color:var(--hub-navy);margin-bottom:4px;">No messages yet</strong>
+          <p style="margin:0;font-size:0.82rem;">${currentMessagesChannel === 'community' ? 'Be the first to say hello to your cohort!' : 'Send a private message to the coordinator below.'}</p>
+        </div>`;
+      return;
+    }
+
+    const mySid = String(currentStudent?.studentId || '').toUpperCase();
+    const myUid = String(currentStudent?.userId || '');
+
+    container.innerHTML = msgs.map(m => {
+      const isMine = (m.studentId && String(m.studentId).toUpperCase() === mySid) || (m.senderId && String(m.senderId) === myUid);
+      const isAdmin = m.senderRole === 'admin';
+      const inits = isAdmin ? 'AD' : getMessageInitials(m.senderName);
+      const timeStr = formatMessageTime(m.createdAt);
+
+      return `
+        <div class="msg-bubble-wrap ${isMine ? 'is-mine' : ''} ${isAdmin ? 'is-admin-highlight' : ''}">
+          <div class="msg-avatar ${isAdmin ? 'is-admin' : (isMine ? 'is-mine' : '')}" title="${escHtml(m.senderName)}">
+            ${escHtml(inits)}
+          </div>
+          <div class="msg-bubble-body">
+            <div class="msg-meta-row">
+              <span class="msg-sender-name">${isMine ? 'You' : escHtml(m.senderName)}</span>
+              <span class="msg-role-chip ${isAdmin ? 'admin' : 'intern'}">${isAdmin ? 'Coordinator' : (m.studentId || 'Intern')}</span>
+              ${m.trackTitle && !isAdmin && !isMine ? `<span style="font-size:0.68rem;color:var(--hub-muted);">&bull; ${escHtml(m.trackTitle)}</span>` : ''}
+              <span style="margin-left:4px;">${timeStr}</span>
+            </div>
+            <div class="msg-bubble-content">
+              ${escHtml(m.content)}
+            </div>
+          </div>
+        </div>`;
+    }).join('');
+
+    if (scrollToBottom) {
+      container.scrollTop = container.scrollHeight;
+    }
+  } catch (err) {
+    console.warn('[Messages fetch]', err);
+  } finally {
+    isFetchingMessages = false;
+  }
+}
+
+async function sendStudentChatMessage() {
+  const input = document.getElementById('msg-input-text');
+  const btn = document.getElementById('btn-send-msg');
+  if (!input) return;
+  const text = input.value.trim();
+  if (!text) return;
+
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch('/api/student/messages', {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify({
+        channel: currentMessagesChannel,
+        content: text
+      })
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || errData.message || 'Failed to send message');
+    }
+    input.value = '';
+    await fetchAndRenderMessages(true);
+  } catch (err) {
+    alert(err.message || 'Could not send message. Please retry.');
+  } finally {
+    if (btn) btn.disabled = false;
+    if (input) input.focus();
   }
 }
 

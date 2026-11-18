@@ -4,6 +4,7 @@ import { sendPasswordResetEmail } from './email.js';
 import { buildProjectReportPDF } from './project_report.js';
 import { buildCertificatePDF } from './certificate.js';
 import { localNotifications } from './admin.js';
+import { registerMessagesRoutes } from './messages.js';
 import {
   SYLLABUS_TRACKS,
   normalizeLoginPassword,
@@ -1322,4 +1323,6 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
       message: 'Support ticket submitted. An academic coordinator will contact you shortly.'
     });
   }));
+
+  registerMessagesRoutes(app, { db, auth, wrap, fail, portalAuth, loadStudentContext });
 }
