@@ -1,6 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyDashboardKey, checkRateLimit, getStatsPayload, clearStatsCache } from '../dashboard-stats.js';
+import {
+  verifyDashboardKey,
+  checkRateLimit,
+  getStatsPayload,
+  clearStatsCache,
+  formatIndianNumber
+} from '../dashboard-stats.js';
+
+test('formatIndianNumber: handles single numbers, Indian grouping, and fallbacks', () => {
+  assert.equal(formatIndianNumber(0), '0');
+  assert.equal(formatIndianNumber(196), '196');
+  assert.equal(formatIndianNumber(11388), '11,388');
+  assert.equal(formatIndianNumber(100000), '1,00,000');
+  assert.equal(formatIndianNumber(10000000), '1,00,00,000');
+  assert.equal(formatIndianNumber(null), '—');
+  assert.equal(formatIndianNumber(undefined), '—');
+  assert.equal(formatIndianNumber('invalid'), '—');
+});
 
 test('verifyDashboardKey: rejects missing or empty configured key', () => {
   assert.equal(verifyDashboardKey('some_key', undefined), false);
@@ -33,94 +50,170 @@ test('verifyDashboardKey: accepts exactly matching key', () => {
 });
 
 test('rateLimit: permits up to 30 requests and blocks the 31st', () => {
-  const req = { headers: { 'x-forwarded-for': '198.51.100.42' }, ip: '198.51.100.42' };
+  const req = { headers: { 'x-forwarded-for': '198.51.100.99' }, ip: '198.51.100.99' };
   for (let i = 1; i <= 30; i++) {
     assert.equal(checkRateLimit(req, 30), true, `Request ${i} should be permitted`);
   }
   assert.equal(checkRateLimit(req, 30), false, 'Request 31 should be rate limited');
 });
 
-test('getStatsPayload: aggregates return exact expected shape and cache for 30s', async () => {
+test('getStatsPayload: reuses getOverviewStats and formats card_metrics with Indian digit grouping', async () => {
   clearStatsCache();
-  process.env.ADMIN_PUBLIC_URL = 'https://internship.plantgreeninertia.com/admin.html';
+  delete process.env.ADMIN_PUBLIC_URL;
+
+  // Synthesize 196 applications (111 online, 85 offline)
+  const applications = [];
+  for (let i = 0; i < 111; i++) applications.push({ id: `app-on-${i}`, mode: 'Online', domain_name: 'Python' });
+  for (let i = 0; i < 85; i++) applications.push({ id: `app-off-${i}`, mode: 'Offline', domain_name: 'AI' });
+
+  // Synthesize 92 assessment attempts (89 completed, 3 in progress, 78 eligible >= 30%)
+  const attempts = [];
+  for (let i = 0; i < 78; i++) attempts.push({ id: `att-pass-${i}`, status: 'submitted', score_percent: 75 });
+  for (let i = 0; i < 11; i++) attempts.push({ id: `att-fail-${i}`, status: 'submitted', score_percent: 20 });
+  for (let i = 0; i < 3; i++) attempts.push({ id: `att-prog-${i}`, status: 'in_progress', score_percent: 0 });
+
+  // Synthesize 13 active enrollments (7 offline, 6 online, 0 completed)
+  const enrollments = [];
+  for (let i = 0; i < 7; i++) enrollments.push({ id: `enr-off-${i}`, status: 'active', mode: 'Offline' });
+  for (let i = 0; i < 6; i++) enrollments.push({ id: `enr-on-${i}`, status: 'active', mode: 'Online' });
+
+  // Synthesize 12 paid orders totaling ₹11,388 (1,138,800 paise), 3 pending created orders
+  const paidOrders = [
+    { id: 'p1', status: 'paid', razorpay_payment_id: 'pay_1', amount_paise: 1138800 }
+  ];
+  for (let i = 1; i < 12; i++) {
+    paidOrders.push({ id: `p${i + 1}`, status: 'paid', razorpay_payment_id: `pay_${i + 1}`, amount_paise: 0 });
+  }
+  const createdOrders = [
+    { id: 'c1', status: 'created' },
+    { id: 'c2', status: 'created' },
+    { id: 'c3', status: 'created' }
+  ];
+
+  // Synthesize 90 coupons issued (8 redeemed, 82 active)
+  const coupons = [];
+  for (let i = 0; i < 8; i++) coupons.push({ id: `cp-${i}`, status: 'redeemed', expires_at: new Date(Date.now() + 864e5).toISOString() });
+  for (let i = 0; i < 82; i++) coupons.push({ id: `cp-${i + 8}`, status: 'active', expires_at: new Date(Date.now() + 864e5).toISOString() });
 
   const mockDb = {
     from(table) {
-      return {
-        select(cols, opts) {
-          const self = {
-            eq(col, val) { return self; },
-            neq(col, val) { return self; },
-            not(col, op, val) { return self; },
-            then(resolve) {
-              if (table === 'internship_applications') return resolve({ count: 120, error: null });
-              if (table === 'enrollments') return resolve({ count: 45, error: null });
-              if (table === 'assessment_attempts') return resolve({ count: 180, error: null });
-              if (table === 'payment_orders' && opts?.count === 'exact') return resolve({ count: 35, error: null });
-              if (table === 'payment_orders' && cols === 'amount_paise') return resolve({ data: [{ amount_paise: 99900 }, { amount_paise: 99900 }], error: null });
-              return resolve({ data: [], count: 0, error: null });
-            }
-          };
-          return self;
+      const q = {
+        _eq: {},
+        select() { return q; },
+        limit() { return q; },
+        eq(col, val) { q._eq[col] = val; return q; },
+        not() { return q; },
+        in() { return q; },
+        maybeSingle() {
+          if (table === 'test_settings') return Promise.resolve({ data: { pass_mark: 30 }, error: null });
+          return Promise.resolve({ data: null, error: null });
+        },
+        then(resolve) {
+          if (table === 'internship_applications') return resolve({ data: applications, error: null });
+          if (table === 'assessment_attempts') return resolve({ data: attempts, error: null });
+          if (table === 'enrollments') return resolve({ data: enrollments, error: null });
+          if (table === 'scholarship_coupons') return resolve({ data: coupons, error: null });
+          if (table === 'payment_orders') {
+            if (q._eq.status === 'paid') return resolve({ data: paidOrders, error: null });
+            if (q._eq.status === 'created') return resolve({ data: createdOrders, error: null });
+            return resolve({ data: [], error: null });
+          }
+          if (table === 'admin_audit_logs') return resolve({ data: [], error: null });
+          return resolve({ data: [], error: null });
         }
       };
+      return q;
     }
   };
 
-  const first = await getStatsPayload(mockDb);
-  assert.equal(first.project, 'winter');
-  assert.deepEqual(Object.keys(first.stats).sort(), [
-    'active_interns',
-    'assessments_completed',
-    'paid_scholarships',
-    'registered_interns'
-  ].sort());
-  assert.equal(first.stats.registered_interns, 120);
-  assert.equal(first.stats.active_interns, 45);
-  assert.equal(first.stats.assessments_completed, 180);
-  assert.equal(first.stats.paid_scholarships, 35);
-  assert.equal(first.revenue_inr, 1998); // 99900 + 99900 paise = 199800 paise = 1998 INR
-  assert.equal(first.admin_url, 'https://internship.plantgreeninertia.com/admin.html');
-  assert.ok(!Number.isNaN(new Date(first.generated_at).getTime()));
+  const payload = await getStatsPayload(mockDb);
 
-  // Cached call within 30 seconds returns the exact same timestamp
-  const second = await getStatsPayload(mockDb);
-  assert.equal(second.generated_at, first.generated_at);
-  assert.equal(second.stats.registered_interns, 120);
+  assert.equal(payload.project, 'winter');
+  assert.equal(payload.admin_url, 'https://pgi-internship.onrender.com/admin.html');
+  assert.ok(!Number.isNaN(new Date(payload.generated_at).getTime()));
+
+  // Stats shape
+  assert.deepEqual(payload.stats, {
+    registered_interns: 196,
+    active_interns: 13,
+    assessments_completed: 89,
+    paid_scholarships: 12
+  });
+
+  // Revenue shape
+  assert.equal(payload.revenue_inr, 11388);
+
+  // Card metrics array (exactly 4 cards, Indian grouping, no Blocked Mobile Attempts)
+  assert.equal(payload.card_metrics.length, 4);
+  assert.deepEqual(payload.card_metrics, [
+    {
+      label: 'Total Applications',
+      value: '196',
+      sub: 'Online 111 · Offline 85'
+    },
+    {
+      label: 'Assessments Completed',
+      value: '89 / 92',
+      sub: 'Eligible 78 · Pass Rate 88%'
+    },
+    {
+      label: 'Enrolled Interns',
+      value: '13',
+      sub: 'Active 13 · Completed 0 · Offline 7'
+    },
+    {
+      label: 'Tuition Collected',
+      value: '₹11,388',
+      sub: '12 Paid · 3 Pending · Coupons Used 8/90'
+    }
+  ]);
+
+  // In-memory 30s cache returns exact same payload object
+  const cached = await getStatsPayload(mockDb);
+  assert.equal(cached.generated_at, payload.generated_at);
   clearStatsCache();
 });
 
-test('getStatsPayload: individual query failures degrade gracefully to null without throwing 500', async () => {
+test('getStatsPayload: individual query failures degrade gracefully to "—" and null without 500', async () => {
   clearStatsCache();
 
-  const mockFailingDb = {
+  // Applications table fails, others succeed
+  const failingDb = {
     from(table) {
-      return {
-        select() {
-          const self = {
-            eq() { return self; },
-            neq() { return self; },
-            not() { return self; },
-            then(resolve) {
-              if (table === 'internship_applications') return resolve({ count: null, error: { message: 'db error' } });
-              if (table === 'enrollments') return resolve({ count: 10, error: null });
-              if (table === 'assessment_attempts') return resolve({ count: null, error: { message: 'timeout' } });
-              if (table === 'payment_orders') return resolve({ count: 5, error: null, data: null });
-              return resolve({ data: null, error: null });
-            }
-          };
-          return self;
+      const q = {
+        select() { return q; },
+        limit() { return q; },
+        eq() { return q; },
+        not() { return q; },
+        in() { return q; },
+        maybeSingle() { return Promise.resolve({ data: { pass_mark: 30 }, error: null }); },
+        then(resolve) {
+          if (table === 'internship_applications') {
+            return resolve({ data: null, error: { message: 'relation does not exist' } });
+          }
+          if (table === 'enrollments') {
+            return resolve({ data: [{ id: 'e1', status: 'active', mode: 'Online' }], error: null });
+          }
+          return resolve({ data: [], error: null });
         }
       };
+      return q;
     }
   };
 
-  const res = await getStatsPayload(mockFailingDb);
+  const res = await getStatsPayload(failingDb);
   assert.equal(res.project, 'winter');
   assert.equal(res.stats.registered_interns, null); // failed query -> null
-  assert.equal(res.stats.active_interns, 10);
-  assert.equal(res.stats.assessments_completed, null); // failed query -> null
-  assert.equal(res.stats.paid_scholarships, 5);
-  assert.equal(res.revenue_inr, 4995); // fallback to 5 * 999 = 4995 INR
+  assert.equal(res.stats.active_interns, 1);
+
+  // Total Applications card gracefully degrades to "—"
+  const appsCard = res.card_metrics.find(c => c.label === 'Total Applications');
+  assert.equal(appsCard.value, '—');
+  assert.equal(appsCard.sub, '—');
+
+  // Enrolled Interns card remains functional
+  const internsCard = res.card_metrics.find(c => c.label === 'Enrolled Interns');
+  assert.equal(internsCard.value, '1');
+
   clearStatsCache();
 });

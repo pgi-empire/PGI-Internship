@@ -73,6 +73,242 @@ export function enrichBatchesWithEnrollmentCounts(batches = [], enrollments = []
   }));
 }
 
+export async function resolveDesktopOnlyFlag(db, settingsRow) {
+  if (typeof sharedDevicePolicyState.desktopOnlyOverride === 'boolean') {
+    return sharedDevicePolicyState.desktopOnlyOverride;
+  }
+  if (settingsRow && typeof settingsRow.desktop_only === 'boolean') {
+    return settingsRow.desktop_only;
+  }
+  try {
+    const { data } = await db.from('admin_audit_logs')
+      .select('details')
+      .eq('action', 'UPDATE_TEST_SETTINGS')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (data?.details && typeof data.details.desktop_only === 'boolean') {
+      sharedDevicePolicyState.desktopOnlyOverride = data.details.desktop_only;
+      return data.details.desktop_only;
+    }
+  } catch {}
+  return true;
+}
+
+export async function fetchBlockedDeviceLogs(db) {
+  let dbLogs = [];
+  try {
+    const { data } = await db.from('admin_audit_logs')
+      .select('*')
+      .eq('action', 'ASSESSMENT_DEVICE_BLOCKED')
+      .order('created_at', { ascending: false })
+      .limit(500);
+    if (Array.isArray(data)) dbLogs = data;
+  } catch {}
+  const seen = new Set();
+  const combined = [];
+  for (const row of [...sharedDevicePolicyState.blockedEvents, ...localAuditLogs, ...dbLogs]) {
+    if (!row || row.action !== 'ASSESSMENT_DEVICE_BLOCKED') continue;
+    const key = row.id || `${row.target_id}|${row.created_at}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    combined.push(row);
+  }
+  combined.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+  return combined;
+}
+
+/**
+ * Shared cohort & batch analytics calculation powering both Admin Overview tiles (/api/admin/overview, /api/admin/analytics)
+ * and the Unified Dashboard read-only endpoint (/api/dashboard-stats).
+ */
+export async function getOverviewStats(db, B = null) {
+  if (!db || typeof db.from !== 'function') {
+    throw new Error('Valid database client required for getOverviewStats');
+  }
+
+  const S = (batch, q) => (batch && batch.id) ? q.eq('batch_id', batch.id) : q;
+  const safeRows = async (q) => {
+    try {
+      const { data, error } = await q;
+      if (error) {
+        return null;
+      }
+      return data || [];
+    } catch {
+      return null;
+    }
+  };
+
+  const [
+    apps, attempts, rawPaidOrders, rawCreatedOrders, rawFailedOrders,
+    rawCoupons, rawEnrollments, settings, blockedLogs
+  ] = await Promise.all([
+    safeRows(db.from('internship_applications').select('*').limit(50000)),
+    safeRows(S(B, db.from('assessment_attempts').select('*')).limit(50000)),
+    safeRows(S(B, db.from('payment_orders').select('*')).eq('status', 'paid').not('razorpay_payment_id', 'is', null).limit(50000)),
+    safeRows(S(B, db.from('payment_orders').select('*')).eq('status', 'created').limit(50000)),
+    safeRows(S(B, db.from('payment_orders').select('*')).in('status', ['cancelled', 'needs_refund', 'failed']).limit(50000)),
+    safeRows(S(B, db.from('scholarship_coupons').select('*')).limit(50000)),
+    safeRows(S(B, db.from('enrollments').select('*')).limit(50000)),
+    db.from('test_settings').select('*').eq('id', 1).maybeSingle().then(r => r?.data || { pass_mark: 30 }).catch(() => ({ pass_mark: 30 })),
+    fetchBlockedDeviceLogs(db).catch(() => [])
+  ]);
+
+  // Filter out test coupon transactions and test enrollments from revenue, payment reports, and metrics
+  const paidOrders = Array.isArray(rawPaidOrders) ? rawPaidOrders.filter(o => !isTestTransactionRecord(o)) : null;
+  const testPaidOrders = Array.isArray(rawPaidOrders) ? rawPaidOrders.filter(o => isTestTransactionRecord(o)) : [];
+  const createdOrders = Array.isArray(rawCreatedOrders) ? rawCreatedOrders.filter(o => !isTestTransactionRecord(o)) : null;
+  const failedOrders = Array.isArray(rawFailedOrders) ? rawFailedOrders.filter(o => !isTestTransactionRecord(o)) : null;
+  const coupons = Array.isArray(rawCoupons) ? rawCoupons.filter(c => !isTestCoupon(c)) : null;
+  const enrollments = Array.isArray(rawEnrollments) ? rawEnrollments.filter(e => !isTestTransactionRecord(e)) : null;
+
+  const passMark = settings?.pass_mark || 30;
+
+  // Applications & Mode Breakdown
+  let totalApps = null;
+  let onlineApps = null;
+  let offlineApps = null;
+  let referralBreakdown = [];
+  let domainBreakdown = [];
+  if (Array.isArray(apps)) {
+    totalApps = apps.length;
+    onlineApps = apps.filter(a => String(a.mode || '').toLowerCase().includes('online')).length;
+    offlineApps = apps.filter(a => String(a.mode || '').toLowerCase().includes('offline')).length;
+
+    const referralMap = {};
+    const domainMap = {};
+    apps.forEach(a => {
+      const ref = a.referral_code ? a.referral_code.trim().toLowerCase() : 'direct';
+      referralMap[ref] = (referralMap[ref] || 0) + 1;
+      const dom = String(a.domain_name || 'Unassigned').trim();
+      if (!domainMap[dom]) domainMap[dom] = { domain: dom, domainType: a.domain_type || 'Technical', count: 0 };
+      domainMap[dom].count += 1;
+    });
+    referralBreakdown = Object.entries(referralMap)
+      .map(([code, count]) => ({ code, count, percentage: totalApps ? Math.round((count / totalApps) * 100) : 0 }))
+      .sort((a, b) => b.count - a.count);
+    domainBreakdown = Object.values(domainMap)
+      .map(d => ({ ...d, percentage: totalApps ? Math.round((d.count / totalApps) * 100) : 0 }))
+      .sort((a, b) => b.count - a.count);
+  }
+
+  // Assessments & Eligibility
+  let totalStarted = null;
+  let completed = null;
+  let inProgressAttempts = null;
+  let eligibleCount = null;
+  let passRate = null;
+  if (Array.isArray(attempts)) {
+    const submittedAttempts = attempts.filter(a => a.status !== 'in_progress');
+    eligibleCount = submittedAttempts.filter(a => Number(a.score_percent || 0) >= passMark).length;
+    inProgressAttempts = attempts.filter(a => a.status === 'in_progress').length;
+    totalStarted = attempts.length;
+    completed = submittedAttempts.length;
+    passRate = completed ? Math.round((eligibleCount / completed) * 100) : 0;
+  }
+
+  // Payments
+  let revenuePaise = null;
+  let revenueRupees = null;
+  let completedPaymentsCount = null;
+  let testRevenuePaise = 0;
+  let testRevenueRupees = 0;
+  let testCompletedPaymentsCount = 0;
+  if (Array.isArray(paidOrders)) {
+    revenuePaise = paidOrders.reduce((sum, o) => sum + Number(o.amount_paise || 0), 0);
+    revenueRupees = revenuePaise / 100;
+    completedPaymentsCount = paidOrders.length;
+    testRevenuePaise = testPaidOrders.reduce((sum, o) => sum + Number(o.amount_paise || 0), 0);
+    testRevenueRupees = testRevenuePaise / 100;
+    testCompletedPaymentsCount = testPaidOrders.length;
+  }
+  const pendingPaymentsCount = Array.isArray(createdOrders) ? createdOrders.length : null;
+  const failedPaymentsCount = Array.isArray(failedOrders) ? failedOrders.length : null;
+
+  // Interns
+  let activeInterns = null;
+  let totalEnrollments = null;
+  let onlineInterns = null;
+  let offlineInterns = null;
+  let completedInterns = null;
+  if (Array.isArray(enrollments)) {
+    activeInterns = enrollments.filter(e => e.status === 'active').length;
+    totalEnrollments = enrollments.length;
+    onlineInterns = enrollments.filter(e => String(e.mode || '').toLowerCase().includes('online') || !e.mode).length;
+    offlineInterns = enrollments.filter(e => String(e.mode || '').toLowerCase().includes('offline')).length;
+    completedInterns = enrollments.filter(e => e.status === 'completed').length;
+  }
+
+  // Coupons
+  let couponsIssued = null;
+  let couponsUsed = null;
+  let couponsExpired = null;
+  let couponsActive = null;
+  if (Array.isArray(coupons)) {
+    const now = new Date();
+    couponsIssued = coupons.length;
+    couponsUsed = coupons.filter(c => c.status === 'redeemed').length;
+    couponsExpired = coupons.filter(c => c.status !== 'redeemed' && new Date(c.expires_at) < now).length;
+    couponsActive = coupons.filter(c => c.status === 'active' && new Date(c.expires_at) >= now).length;
+  }
+
+  const desktopOnly = await resolveDesktopOnlyFlag(db, settings);
+  const blockedList = Array.isArray(blockedLogs) ? blockedLogs : [];
+
+  return {
+    applications: {
+      total: totalApps,
+      online: onlineApps,
+      offline: offlineApps,
+      referrals: referralBreakdown,
+      domains: domainBreakdown
+    },
+    assessments: {
+      totalStarted: totalStarted,
+      completed: completed,
+      inProgress: inProgressAttempts,
+      eligible: eligibleCount,
+      passMark,
+      passRate: passRate,
+      desktopOnly,
+      blockedDeviceCount: blockedList.length,
+      recentBlockedDevices: blockedList.slice(0, 15).map(b => ({
+        id: b.id,
+        applicationId: b.details?.application_id || b.target_id || 'UNKNOWN',
+        email: b.details?.email || b.admin_email || '',
+        time: b.details?.time || b.created_at,
+        userAgent: b.details?.user_agent || '',
+        reason: b.details?.reason || 'device_not_allowed',
+        endpoint: b.details?.endpoint || ''
+      }))
+    },
+    payments: {
+      completedCount: completedPaymentsCount,
+      pendingCount: pendingPaymentsCount,
+      failedCount: failedPaymentsCount,
+      revenuePaise,
+      revenueRupees,
+      testCompletedCount: testCompletedPaymentsCount,
+      testRevenuePaise,
+      testRevenueRupees
+    },
+    interns: {
+      active: activeInterns,
+      totalEnrolled: totalEnrollments,
+      online: onlineInterns,
+      offline: offlineInterns,
+      completed: completedInterns
+    },
+    coupons: {
+      issued: couponsIssued,
+      used: couponsUsed,
+      expired: couponsExpired,
+      active: couponsActive
+    }
+  };
+}
+
 export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, buildReportPDF, reportId }) {
   // Admin Authorization Gate (requires authenticated user with profiles.role = 'admin')
   const adminOnly = async (req, _res, next) => {
@@ -122,184 +358,14 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
     return { ps, em, metaById, by: Object.fromEntries(ps.map(p => [p.id, p])) };
   };
 
-  async function resolveDesktopOnlyFlag(settingsRow) {
-    if (typeof sharedDevicePolicyState.desktopOnlyOverride === 'boolean') {
-      return sharedDevicePolicyState.desktopOnlyOverride;
-    }
-    if (settingsRow && typeof settingsRow.desktop_only === 'boolean') {
-      return settingsRow.desktop_only;
-    }
-    try {
-      const { data } = await db.from('admin_audit_logs')
-        .select('details')
-        .eq('action', 'UPDATE_TEST_SETTINGS')
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      if (data?.details && typeof data.details.desktop_only === 'boolean') {
-        sharedDevicePolicyState.desktopOnlyOverride = data.details.desktop_only;
-        return data.details.desktop_only;
-      }
-    } catch {}
-    return true;
-  }
-
-  async function fetchBlockedDeviceLogs() {
-    let dbLogs = [];
-    try {
-      const { data } = await db.from('admin_audit_logs')
-        .select('*')
-        .eq('action', 'ASSESSMENT_DEVICE_BLOCKED')
-        .order('created_at', { ascending: false })
-        .limit(500);
-      if (Array.isArray(data)) dbLogs = data;
-    } catch {}
-    const seen = new Set();
-    const combined = [];
-    for (const row of [...sharedDevicePolicyState.blockedEvents, ...localAuditLogs, ...dbLogs]) {
-      if (!row || row.action !== 'ASSESSMENT_DEVICE_BLOCKED') continue;
-      const key = row.id || `${row.target_id}|${row.created_at}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      combined.push(row);
-    }
-    combined.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
-    return combined;
-  }
-
   const { resolveBatch } = batchTools(db, fail);
   const scope = q => resolveBatch(q.query?.batch);
   const S = (B, q) => B ? q.eq('batch_id', B.id) : q;
 
   // ===================================================================
-  // 1. ANALYTICS (Real data breakdown)
+  // 1. ANALYTICS (Real data breakdown - calls shared getOverviewStats)
   // ===================================================================
-  async function getFullAnalytics(B) {
-    const [
-      apps, attempts, rawPaidOrders, rawCreatedOrders, rawFailedOrders,
-      rawCoupons, rawEnrollments, settings, blockedLogs
-    ] = await Promise.all([
-      rows(db.from('internship_applications').select('*').limit(50000)),
-      rows(S(B, db.from('assessment_attempts').select('*')).limit(50000)),
-      rows(S(B, db.from('payment_orders').select('*')).eq('status', 'paid').not('razorpay_payment_id', 'is', null).limit(50000)),
-      rows(S(B, db.from('payment_orders').select('*')).eq('status', 'created').limit(50000)),
-      rows(S(B, db.from('payment_orders').select('*')).in('status', ['cancelled', 'needs_refund', 'failed']).limit(50000)),
-      rows(S(B, db.from('scholarship_coupons').select('*')).limit(50000)),
-      rows(S(B, db.from('enrollments').select('*')).limit(50000)),
-      db.from('test_settings').select('*').eq('id', 1).maybeSingle().then(r => r.data || { pass_mark: 30 }),
-      fetchBlockedDeviceLogs().catch(() => [])
-    ]);
-
-    // Filter out test coupon transactions and test enrollments from revenue, payment reports, and metrics
-    const paidOrders = rawPaidOrders.filter(o => !isTestTransactionRecord(o));
-    const testPaidOrders = rawPaidOrders.filter(o => isTestTransactionRecord(o));
-    const createdOrders = rawCreatedOrders.filter(o => !isTestTransactionRecord(o));
-    const failedOrders = rawFailedOrders.filter(o => !isTestTransactionRecord(o));
-    const coupons = rawCoupons.filter(c => !isTestCoupon(c));
-    const enrollments = rawEnrollments.filter(e => !isTestTransactionRecord(e));
-
-    const passMark = settings.pass_mark || 30;
-
-    // Applications & Mode Breakdown
-    const totalApps = apps.length;
-    const onlineApps = apps.filter(a => String(a.mode || '').toLowerCase().includes('online')).length;
-    const offlineApps = apps.filter(a => String(a.mode || '').toLowerCase().includes('offline')).length;
-
-    // Referral link & Domain track breakdowns
-    const referralMap = {};
-    const domainMap = {};
-    apps.forEach(a => {
-      const ref = a.referral_code ? a.referral_code.trim().toLowerCase() : 'direct';
-      referralMap[ref] = (referralMap[ref] || 0) + 1;
-      const dom = String(a.domain_name || 'Unassigned').trim();
-      if (!domainMap[dom]) domainMap[dom] = { domain: dom, domainType: a.domain_type || 'Technical', count: 0 };
-      domainMap[dom].count += 1;
-    });
-    const referralBreakdown = Object.entries(referralMap)
-      .map(([code, count]) => ({ code, count, percentage: totalApps ? Math.round((count / totalApps) * 100) : 0 }))
-      .sort((a, b) => b.count - a.count);
-    const domainBreakdown = Object.values(domainMap)
-      .map(d => ({ ...d, percentage: totalApps ? Math.round((d.count / totalApps) * 100) : 0 }))
-      .sort((a, b) => b.count - a.count);
-
-    // Assessments & Eligibility
-    const submittedAttempts = attempts.filter(a => a.status !== 'in_progress');
-    const eligibleCount = submittedAttempts.filter(a => Number(a.score_percent || 0) >= passMark).length;
-    const inProgressAttempts = attempts.filter(a => a.status === 'in_progress').length;
-
-    // Payments
-    const revenuePaise = paidOrders.reduce((sum, o) => sum + Number(o.amount_paise || 0), 0);
-    const completedPaymentsCount = paidOrders.length;
-    const testRevenuePaise = testPaidOrders.reduce((sum, o) => sum + Number(o.amount_paise || 0), 0);
-    const testCompletedPaymentsCount = testPaidOrders.length;
-    const pendingPaymentsCount = createdOrders.length;
-    const failedPaymentsCount = failedOrders.length;
-
-    // Interns
-    const activeInterns = enrollments.filter(e => e.status === 'active').length;
-    const totalEnrollments = enrollments.length;
-
-    // Coupons
-    const now = new Date();
-    const couponsIssued = coupons.length;
-    const couponsUsed = coupons.filter(c => c.status === 'redeemed').length;
-    const couponsExpired = coupons.filter(c => c.status !== 'redeemed' && new Date(c.expires_at) < now).length;
-    const couponsActive = coupons.filter(c => c.status === 'active' && new Date(c.expires_at) >= now).length;
-
-    const desktopOnly = await resolveDesktopOnlyFlag(settings);
-
-    return {
-      applications: {
-        total: totalApps,
-        online: onlineApps,
-        offline: offlineApps,
-        referrals: referralBreakdown,
-        domains: domainBreakdown
-      },
-      assessments: {
-        totalStarted: attempts.length,
-        completed: submittedAttempts.length,
-        inProgress: inProgressAttempts,
-        eligible: eligibleCount,
-        passMark,
-        passRate: submittedAttempts.length ? Math.round((eligibleCount / submittedAttempts.length) * 100) : 0,
-        desktopOnly,
-        blockedDeviceCount: blockedLogs.length,
-        recentBlockedDevices: blockedLogs.slice(0, 15).map(b => ({
-          id: b.id,
-          applicationId: b.details?.application_id || b.target_id || 'UNKNOWN',
-          email: b.details?.email || b.admin_email || '',
-          time: b.details?.time || b.created_at,
-          userAgent: b.details?.user_agent || '',
-          reason: b.details?.reason || 'device_not_allowed',
-          endpoint: b.details?.endpoint || ''
-        }))
-      },
-      payments: {
-        completedCount: completedPaymentsCount,
-        pendingCount: pendingPaymentsCount,
-        failedCount: failedPaymentsCount,
-        revenuePaise,
-        revenueRupees: revenuePaise / 100,
-        testCompletedCount: testCompletedPaymentsCount,
-        testRevenuePaise,
-        testRevenueRupees: testRevenuePaise / 100
-      },
-      interns: {
-        active: activeInterns,
-        totalEnrolled: totalEnrollments,
-        online: enrollments.filter(e => String(e.mode || '').toLowerCase().includes('online') || !e.mode).length,
-        offline: enrollments.filter(e => String(e.mode || '').toLowerCase().includes('offline')).length,
-        completed: enrollments.filter(e => e.status === 'completed').length
-      },
-      coupons: {
-        issued: couponsIssued,
-        used: couponsUsed,
-        expired: couponsExpired,
-        active: couponsActive
-      }
-    };
-  }
+  const getFullAnalytics = (B) => getOverviewStats(db, B);
 
   A('get', '/analytics', async (req, res) => {
     res.json(await getFullAnalytics(await scope(req)));
@@ -1071,7 +1137,7 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
       const { data } = await db.from('test_settings').select('*').eq('id', 1).maybeSingle();
       s = data;
     } catch {}
-    const desktopOnly = await resolveDesktopOnlyFlag(s);
+    const desktopOnly = await resolveDesktopOnlyFlag(db, s);
     res.json({
       ...(s || {
         id: 1,
@@ -1095,7 +1161,7 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
       const { data } = await db.from('test_settings').select('*').eq('id', 1).maybeSingle();
       cur = data;
     } catch {}
-    const curDesktopOnly = await resolveDesktopOnlyFlag(cur);
+    const curDesktopOnly = await resolveDesktopOnlyFlag(db, cur);
     const nextDesktopOnly = (b.desktop_only !== undefined || b.desktopOnly !== undefined)
       ? Boolean(b.desktop_only ?? b.desktopOnly)
       : curDesktopOnly;

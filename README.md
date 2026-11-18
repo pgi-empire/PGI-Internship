@@ -81,7 +81,7 @@ All assets live under `public/static/` (see `CREDITS.md` for licenses):
 
 ## Unified Dashboard Stats (`GET /api/dashboard-stats`)
 
-Secure, read-only aggregate metrics endpoint for the Unified Dashboard.
+Secure, read-only aggregate metrics endpoint for the Unified Dashboard, reusing the exact calculation powering the admin Overview cards.
 
 ### Setup & Key Generation
 Generate a secure 32-byte (64-character hex) key:
@@ -91,13 +91,13 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 Set the following environment variables in Render (or `server/.env`):
 - `DASHBOARD_KEY`: The generated 64-character secret key.
-- `ADMIN_PUBLIC_URL`: The public URL to the admin dashboard (e.g. `https://internship.plantgreeninertia.com/admin.html`).
+- `ADMIN_PUBLIC_URL`: `https://pgi-internship.onrender.com/admin.html`
 
 ### Security Features
 - **Timing-Safe Auth:** Requires header `x-dashboard-key` matching `DASHBOARD_KEY` via `crypto.timingSafeEqual`. Missing or invalid key immediately returns `401 Unauthorized` with an empty body.
 - **Server-to-Server Only:** Excluded from client-side UI and CORS allowlists. Rate-limited to 30 requests/minute.
 - **Privacy & Aggregates:** Returns counts and sums only. Never exposes or logs PII, student names, emails, phone numbers, payment IDs, card/UPI info, assessment answers, or the secret key.
-- **Caching & Resilience:** Cached in-memory for 30 seconds. If an individual database query fails, that field returns `null` instead of causing a 500 error.
+- **Caching & Resilience:** Cached in-memory for 30 seconds. If an individual database query fails, that field returns `null` or `"—"` instead of causing a 500 error.
 
 ### Verification & curl Examples
 
@@ -129,13 +129,19 @@ Set the following environment variables in Render (or `server/.env`):
      "project": "winter",
      "stats": {
        "registered_interns": 196,
-       "active_interns": 39,
-       "assessments_completed": 274,
-       "paid_scholarships": 21
+       "active_interns": 41,
+       "assessments_completed": 275,
+       "paid_scholarships": 23
      },
-     "revenue_inr": 21088,
-     "admin_url": "https://internship.plantgreeninertia.com/admin.html",
-     "generated_at": "2026-11-18T08:18:43.174Z"
+     "card_metrics": [
+       { "label": "Total Applications",    "value": "196",       "sub": "Online 111 · Offline 85" },
+       { "label": "Assessments Completed", "value": "275 / 289", "sub": "Eligible 217 · Pass Rate 79%" },
+       { "label": "Enrolled Interns",      "value": "41",        "sub": "Active 41 · Completed 0 · Offline 8" },
+       { "label": "Tuition Collected",     "value": "₹22,886",   "sub": "23 Paid · 24 Pending · Coupons Used 36/276" }
+     ],
+     "revenue_inr": 22886,
+     "admin_url": "https://pgi-internship.onrender.com/admin.html",
+     "generated_at": "2026-11-18T09:47:03.974Z"
    }
    ```
 

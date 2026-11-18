@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { getOverviewStats } from './admin.js';
 
 // In-memory 30-second cache
 let statsCache = null;
@@ -58,56 +59,93 @@ export function clearStatsCache() {
   statsCacheExpiresAt = 0;
 }
 
+/**
+ * Format numbers with Indian digit grouping (e.g. 11,388 or 1,00,000).
+ * Returns '—' for missing/failed values.
+ */
+export function formatIndianNumber(n) {
+  if (n === null || n === undefined || n === '') return '—';
+  const num = Number(n);
+  if (Number.isNaN(num)) return '—';
+  return num.toLocaleString('en-IN');
+}
+
 export async function getStatsPayload(db) {
   const now = Date.now();
   if (statsCache && now < statsCacheExpiresAt) {
     return statsCache;
   }
 
-  // Use COUNT/SUM aggregate queries only; never fetch full tables.
-  // Supabase { count: 'exact', head: true } sends a lightweight HEAD query that returns only the count.
-  const [appsRes, activeRes, attemptsRes, paidCountRes, revenueRes] = await Promise.allSettled([
-    db.from('internship_applications').select('*', { count: 'exact', head: true }),
-    db.from('enrollments').select('*', { count: 'exact', head: true }).eq('status', 'active').eq('is_test', false),
-    db.from('assessment_attempts').select('*', { count: 'exact', head: true }).neq('status', 'in_progress'),
-    db.from('payment_orders').select('*', { count: 'exact', head: true }).eq('status', 'paid').not('razorpay_payment_id', 'is', null).eq('is_test', false),
-    db.from('payment_orders').select('amount_paise').eq('status', 'paid').not('razorpay_payment_id', 'is', null).eq('is_test', false)
-  ]);
+  // Re-use existing calculation powering the admin Overview cards
+  const a = await getOverviewStats(db);
 
-  const registered_interns = appsRes.status === 'fulfilled' && !appsRes.value.error && typeof appsRes.value.count === 'number'
-    ? appsRes.value.count
-    : null;
+  // 1. Total Applications
+  const totalAppsStr = formatIndianNumber(a?.applications?.total);
+  const onlineAppsStr = formatIndianNumber(a?.applications?.online);
+  const offlineAppsStr = formatIndianNumber(a?.applications?.offline);
+  const appsSub = (onlineAppsStr !== '—' && offlineAppsStr !== '—')
+    ? `Online ${onlineAppsStr} · Offline ${offlineAppsStr}`
+    : (onlineAppsStr !== '—' ? `Online ${onlineAppsStr}` : (offlineAppsStr !== '—' ? `Offline ${offlineAppsStr}` : '—'));
 
-  const active_interns = activeRes.status === 'fulfilled' && !activeRes.value.error && typeof activeRes.value.count === 'number'
-    ? activeRes.value.count
-    : null;
+  // 2. Assessments Completed
+  const completedStr = formatIndianNumber(a?.assessments?.completed);
+  const totalStartedStr = formatIndianNumber(a?.assessments?.totalStarted);
+  const eligibleStr = formatIndianNumber(a?.assessments?.eligible);
+  const passRateStr = formatIndianNumber(a?.assessments?.passRate);
 
-  const assessments_completed = attemptsRes.status === 'fulfilled' && !attemptsRes.value.error && typeof attemptsRes.value.count === 'number'
-    ? attemptsRes.value.count
-    : null;
+  const assmValue = (completedStr !== '—' && totalStartedStr !== '—')
+    ? `${completedStr} / ${totalStartedStr}`
+    : (completedStr !== '—' ? completedStr : '—');
 
-  const paid_scholarships = paidCountRes.status === 'fulfilled' && !paidCountRes.value.error && typeof paidCountRes.value.count === 'number'
-    ? paidCountRes.value.count
-    : null;
+  const assmSub = (eligibleStr !== '—' && passRateStr !== '—')
+    ? `Eligible ${eligibleStr} · Pass Rate ${passRateStr}%`
+    : (eligibleStr !== '—' ? `Eligible ${eligibleStr}` : '—');
 
-  let revenue_inr = null;
-  if (revenueRes.status === 'fulfilled' && !revenueRes.value.error && Array.isArray(revenueRes.value.data)) {
-    const totalPaise = revenueRes.value.data.reduce((acc, r) => acc + (Number(r.amount_paise) || 0), 0);
-    revenue_inr = Math.round(totalPaise / 100);
-  } else if (typeof paid_scholarships === 'number') {
-    revenue_inr = paid_scholarships * 999;
-  }
+  // 3. Enrolled Interns
+  const enrolledTotalStr = formatIndianNumber(a?.interns?.totalEnrolled);
+  const activeStr = formatIndianNumber(a?.interns?.active);
+  const completedInternsStr = formatIndianNumber(a?.interns?.completed);
+  const offlineInternsStr = formatIndianNumber(a?.interns?.offline);
+
+  const internsSub = (activeStr !== '—' && completedInternsStr !== '—' && offlineInternsStr !== '—')
+    ? `Active ${activeStr} · Completed ${completedInternsStr} · Offline ${offlineInternsStr}`
+    : '—';
+
+  // 4. Tuition Collected
+  const revenueRupees = typeof a?.payments?.revenueRupees === 'number'
+    ? Math.round(a.payments.revenueRupees)
+    : (typeof a?.payments?.completedCount === 'number' ? a.payments.completedCount * 999 : null);
+
+  const tuitionValue = revenueRupees !== null ? `₹${formatIndianNumber(revenueRupees)}` : '—';
+
+  const paidCountStr = formatIndianNumber(a?.payments?.completedCount);
+  const pendingCountStr = formatIndianNumber(a?.payments?.pendingCount);
+  const couponsUsedStr = formatIndianNumber(a?.coupons?.used);
+  const couponsIssuedStr = formatIndianNumber(a?.coupons?.issued);
+
+  const tuitionSub = (paidCountStr !== '—' && pendingCountStr !== '—' && couponsUsedStr !== '—' && couponsIssuedStr !== '—')
+    ? `${paidCountStr} Paid · ${pendingCountStr} Pending · Coupons Used ${couponsUsedStr}/${couponsIssuedStr}`
+    : '—';
+
+  // Structured card metrics matching Overview cards (Blocked Mobile Attempts excluded per requirements)
+  const card_metrics = [
+    { label: 'Total Applications',    value: totalAppsStr,     sub: appsSub },
+    { label: 'Assessments Completed', value: assmValue,        sub: assmSub },
+    { label: 'Enrolled Interns',      value: enrolledTotalStr, sub: internsSub },
+    { label: 'Tuition Collected',     value: tuitionValue,     sub: tuitionSub }
+  ];
 
   const payload = {
     project: 'winter',
     stats: {
-      registered_interns,
-      active_interns,
-      assessments_completed,
-      paid_scholarships
+      registered_interns: typeof a?.applications?.total === 'number' ? a.applications.total : null,
+      active_interns: typeof a?.interns?.active === 'number' ? a.interns.active : null,
+      assessments_completed: typeof a?.assessments?.completed === 'number' ? a.assessments.completed : null,
+      paid_scholarships: typeof a?.payments?.completedCount === 'number' ? a.payments.completedCount : null
     },
-    revenue_inr,
-    admin_url: process.env.ADMIN_PUBLIC_URL || null,
+    card_metrics,
+    revenue_inr: revenueRupees !== null ? revenueRupees : null,
+    admin_url: process.env.ADMIN_PUBLIC_URL || 'https://pgi-internship.onrender.com/admin.html',
     generated_at: new Date().toISOString()
   };
 
