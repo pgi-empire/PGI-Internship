@@ -13,6 +13,7 @@ const curSubTab = {
   submissions: 'submissions',
   curriculum: 'syllabus',
   mentors: 'queries',
+  messages: 'community',
   settings: 'exam'
 };
 
@@ -68,6 +69,8 @@ const TAB_ALIAS = {
   governance:    { tab: 'mentors',     sub: 'broadcasts' },
   messages:      { tab: 'messages' },
   chat:          { tab: 'messages' },
+  community:     { tab: 'messages',    sub: 'community' },
+  direct:        { tab: 'messages',    sub: 'direct' },
   settings:      { tab: 'settings' },
   exam:          { tab: 'settings',    sub: 'exam' },
   finance:       { tab: 'settings',    sub: 'payments' },
@@ -4453,10 +4456,28 @@ async function loadMessagesView() {
   const sub = curSubTab.messages || 'community';
   curSubTab.messages = sub;
 
+  const heroHtml = `
+    <div class="adm-stu-hero">
+      <div>
+        <div>
+          <span class="adm-hero-pill">&bull; COMMUNICATIONS // LIVE COHORT CHAT &amp; DIRECT MESSAGES</span>
+          <span class="adm-sync-note">&bull; Dual Stream Active</span>
+        </div>
+        <h2>Messages</h2>
+        <p>Broadcast announcements to all enrolled fellows across 13 domains, or message interns 1-on-1 privately.</p>
+      </div>
+      <div class="adm-hero-actions">
+        <button type="button" class="btn ${sub === 'community' ? 'btn-green' : 'btn-outline'} btn-sm" onclick="switchSubTab('messages', 'community')">Cohort Community Channel</button>
+        <button type="button" class="btn ${sub === 'direct' ? 'btn-green' : 'btn-outline'} btn-sm" onclick="switchSubTab('messages', 'direct')">Private Direct Messages</button>
+      </div>
+    </div>`;
+
   const tabsHtml = renderSubTabs('messages', [
     { key: 'community', label: 'Cohort Community Channel' },
     { key: 'direct', label: 'Private Direct Messages' }
   ]);
+
+  const topSection = `${heroHtml}\n${tabsHtml}`;
 
   if (window.admMsgPollTimer) {
     clearInterval(window.admMsgPollTimer);
@@ -4464,9 +4485,9 @@ async function loadMessagesView() {
   }
 
   if (sub === 'community') {
-    await renderAdminCommunityView(tabsHtml);
+    await renderAdminCommunityView(topSection);
   } else {
-    await renderAdminDirectView(tabsHtml);
+    await renderAdminDirectView(topSection);
   }
 
   // Auto-poll messages every 4 seconds while on messages tab

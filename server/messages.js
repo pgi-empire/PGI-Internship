@@ -136,33 +136,55 @@ export function registerMessagesRoutes(app, { db, auth, wrap, fail, portalAuth, 
   // ===================================================================
 
   // Middleware ensuring caller is an admin
-  const adminAuth = wrap(async (req, res, next) => {
-    if (!req.user) throw fail(401, 'Unauthorized');
-    const { data: prof } = await db.from('profiles').select('role').eq('id', req.user.id).maybeSingle();
-    const isAdm = prof?.role === 'admin' || req.user.user_metadata?.role === 'admin' || req.user.app_metadata?.role === 'admin';
-    if (!isAdm) throw fail(403, 'Forbidden: Administrator privileges required');
-    next();
-  });
+  const adminAuth = async (req, _res, next) => {
+    try {
+      if (!req.user) return next(fail(401, 'Unauthorized'));
+      const { data: prof } = await db.from('profiles').select('role').eq('id', req.user.id).maybeSingle();
+      const isAdm = prof?.role === 'admin' || req.user.user_metadata?.role === 'admin' || req.user.app_metadata?.role === 'admin';
+      if (!isAdm) return next(fail(403, 'Forbidden: Administrator privileges required'));
+      next();
+    } catch (e) {
+      next(e);
+    }
+  };
 
   // GET /api/admin/messages/threads - Returns all private threads with students
   app.get('/api/admin/messages/threads', auth, adminAuth, wrap(async (req, res) => {
     // 1. Gather all enrolled students to list in direct messaging
     let students = [];
     try {
-      const { data: enrs } = await db.from('enrollments')
-        .select('user_id, student_id, mode, courses(title), profiles(full_name, phone)')
-        .order('enrolled_at', { ascending: false });
-      if (Array.isArray(enrs)) {
-        students = enrs.map(e => ({
-          userId: e.user_id,
-          studentId: e.student_id,
-          fullName: e.profiles?.full_name || 'Enrolled Fellow',
-          phone: e.profiles?.phone || '',
-          courseTitle: e.courses?.title || 'Winter Internship',
-          mode: e.mode || 'Offline'
-        }));
+      const [enrsRes, appsRes] = await Promise.all([
+        db.from('enrollments')
+          .select('user_id, student_id, mode, courses(title), profiles(full_name, phone)')
+          .order('enrolled_at', { ascending: false }),
+        db.from('internship_applications')
+          .select('application_id, full_name, phone, domain_name, mode')
+      ]);
+
+      const appMap = new Map();
+      if (Array.isArray(appsRes.data)) {
+        appsRes.data.forEach(a => {
+          if (a.application_id) appMap.set(String(a.application_id).toUpperCase(), a);
+        });
       }
-    } catch {}
+
+      if (Array.isArray(enrsRes.data)) {
+        students = enrsRes.data.map(e => {
+          const sid = e.student_id ? String(e.student_id).toUpperCase() : '';
+          const appInfo = sid ? appMap.get(sid) : null;
+          return {
+            userId: e.user_id,
+            studentId: e.student_id,
+            fullName: e.profiles?.full_name || appInfo?.full_name || 'Enrolled Fellow',
+            phone: e.profiles?.phone || appInfo?.phone || '',
+            courseTitle: e.courses?.title || appInfo?.domain_name || 'Winter Internship',
+            mode: e.mode || appInfo?.mode || 'Offline'
+          };
+        });
+      }
+    } catch (err) {
+      console.error('Error fetching threads:', err);
+    }
 
     // 2. Map direct messages by student
     const threadMap = new Map();
