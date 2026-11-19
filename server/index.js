@@ -404,11 +404,11 @@ app.get('/api/program', wrap(async (_req, res) => {
   res.json({
     batch: b ? { id: b.id, name: b.name, slug: b.slug, startsOn: b.starts_on, endsOn: b.ends_on, description: b.description } : null,
     timings: {
-      partTime: '10:00 AM to 12:00 PM',
-      fullTime: '10:00 AM to 6:00 PM',
-      workingDays: 'Monday to Saturday',
-      online: '10:00 AM to 12:00 PM',
-      offline: '10:00 AM to 6:00 PM'
+      partTime: '4:00 PM to 6:00 PM (Online) / 10:00 AM to 12:00 PM (Offline)',
+      fullTime: '10:00 AM to 12:00 PM',
+      workingDays: 'Monday to Friday (10 Working Days)',
+      online: '4:00 PM – 6:00 PM (Evening)',
+      offline: '10:00 AM – 12:00 PM'
     },
     scholarship: { value: 10000, marks: 100, studentContribution: 999, durationHours: 30, modes: ['Online', 'Offline'] },
     courses

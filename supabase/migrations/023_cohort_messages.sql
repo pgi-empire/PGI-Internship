@@ -6,7 +6,7 @@
 -- =====================================================================
 
 CREATE TABLE IF NOT EXISTS public.cohort_messages (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
   channel text NOT NULL DEFAULT 'community' CHECK (channel IN ('community', 'direct')),
   recipient_id text, -- for direct messages: student user_id or student_id
   recipient_name text, -- e.g. student full name or 'System Administrator'
