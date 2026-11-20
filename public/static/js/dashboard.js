@@ -187,18 +187,16 @@ function renderStudentInfo(s, t) {
   if (ovProg) ovProg.style.width = `${pct}%`;
   setText('ov-prog-status', completed > 0 ? `${pct}% of 30h completed` : 'Awaiting session hours');
 
-  if (t.attendancePercentage !== null && t.attendancePercentage !== undefined) {
-    setText('ov-att-pct', `${t.attendancePercentage}%`);
+  const attPct = (t.attendancePercentage !== null && t.attendancePercentage !== undefined) ? Number(t.attendancePercentage) : 0;
+  setText('ov-att-pct', `${attPct}%`);
+  const attBar = document.getElementById('ov-att-bar');
+  if (attBar) attBar.style.width = `${attPct}%`;
+  if (attPct > 0) {
     setText('ov-att-state', 'Recorded');
-    const attBar = document.getElementById('ov-att-bar');
-    if (attBar) attBar.style.width = `${t.attendancePercentage}%`;
     setText('ov-att-days', `Present: ${t.presentDays || 0} / ${t.totalDays || 0} Days`);
   } else {
-    setText('ov-att-pct', '—');
-    setText('ov-att-state', 'No logs yet');
-    const attBar = document.getElementById('ov-att-bar');
-    if (attBar) attBar.style.width = '0%';
-    setText('ov-att-days', 'No attendance recorded yet');
+    setText('ov-att-state', 'Starts 05 Dec 2026');
+    setText('ov-att-days', 'Batch 1 starts Dec 5 · 0 / 10 Days');
   }
 
   // Remittance & Student Record
@@ -1332,22 +1330,39 @@ async function loadCertificatesStatus() {
       if (idBadge) idBadge.textContent = d.certificateId;
       if (urlInput) urlInput.value = d.verificationUrl || `https://plantgreeninertia.com/verify/${d.certificateId}`;
       if (desc) desc.textContent = `Credential issued. Verified ${d.completedHours} / ${d.requiredHours} hours (${d.attendancePct}% attendance).`;
+      const btnDl = document.getElementById('btn-dl-cert');
+      if (btnDl) {
+        btnDl.disabled = false;
+        btnDl.textContent = 'Download Certificate (PDF)';
+        btnDl.style.opacity = '1';
+        btnDl.style.cursor = 'pointer';
+      }
     } else {
-      if (wm) wm.classList.remove('hidden');
-      setText('cert-banner-issuer', d.eligible ? 'Eligible for Issuance' : 'Pending Issuance');
+      if (wm) {
+        wm.classList.remove('hidden');
+        wm.textContent = 'LOCKED · AWAITING ADMIN APPROVAL';
+      }
+      setText('cert-banner-issuer', 'Requires Admin Approval');
       if (pill) {
-        pill.textContent = d.eligible ? 'Eligible — Ready for Admin Issuance' : 'In Progress';
+        pill.textContent = d.eligible ? 'Criteria Met — Awaiting Admin Approval' : 'In Progress (Batch 1 starts 05 Dec 2026)';
         pill.className = `cert-ready-badge ${d.eligible ? 'eligible' : 'pending'}`;
       }
       if (valBadge) {
-        valBadge.textContent = d.eligible ? 'Eligible' : 'In Progress';
+        valBadge.textContent = d.eligible ? 'Awaiting Approval' : 'In Progress';
         valBadge.className = `asg-state-badge ${d.eligible ? 'draft' : 'pending'}`;
       }
-      setText('cert-val-date', 'Pending Admin Issuance');
-      if (idBadge) idBadge.textContent = 'Not Issued Yet';
-      if (urlInput) urlInput.value = 'Not Issued Yet';
+      setText('cert-val-date', 'Pending Admin Approval');
+      if (idBadge) idBadge.textContent = 'Not Approved Yet';
+      if (urlInput) urlInput.value = 'Not Approved Yet';
       if (desc) {
-        desc.textContent = `Verified training hours logged: ${d.completedHours} / ${d.requiredHours} hours (${d.presentDays || 0} present day(s)). Requires 30 hours and ≥ 75% attendance.`;
+        desc.textContent = `Internship certificates are strictly issued only upon course completion (30 verified training hours and ≥ 75% attendance) and formal Administrator Approval. Batch 1 commences on 05 December 2026.`;
+      }
+      const btnDl = document.getElementById('btn-dl-cert');
+      if (btnDl) {
+        btnDl.disabled = true;
+        btnDl.textContent = 'Locked (Admin Approval Required)';
+        btnDl.style.opacity = '0.6';
+        btnDl.style.cursor = 'not-allowed';
       }
     }
   } catch {}
@@ -1358,7 +1373,7 @@ async function downloadCertificate() {
     const res = await fetch('/api/student/certificates', { headers: getHeaders() });
     const d = await res.json();
     if (!d.issued || !d.downloadUrl) {
-      setMsg('cert-msg', `Certificate not issued yet. Verified hours logged: ${d.completedHours || 0} / 30 hours (${d.attendancePct || 0}% attendance).`);
+      setMsg('cert-msg', 'Certificate not available: Official internship certificates are strictly issued only upon course completion (30 verified training hours & ≥75% attendance) and formal Administrator Approval.', false);
       return;
     }
 
@@ -1384,6 +1399,10 @@ async function downloadCertificate() {
 }
 
 function openCertFullscreen() {
+  if (!cachedCertPayload?.issued || !cachedCertPayload?.certificateId) {
+    setMsg('cert-msg', 'Preview is locked. Official internship certificates unlock once course completion is verified and approved by the Administrator.', false);
+    return;
+  }
   const srcCert = document.querySelector('#mod-certificates .cert-stage-frame .cert');
   const modal = document.getElementById('certFullModal');
   const slot = document.getElementById('certFullSlot');

@@ -2496,28 +2496,28 @@
           </div>
         </div>
         <div id="dash-doc-msg" class="msg" style="margin-bottom:12px;"></div>
-        <div class="telemetry-grid" style="margin-bottom:16px;">
-          <div class="telemetry-tile">
-            <span class="tile-title">Attendance Ratio</span>
-            <span class="tile-val" id="portal-att-pct" style="color:var(--plant-green);">100%</span>
-            <span class="tile-sub">Min 75% required</span>
+          <div class="telemetry-grid" style="margin-bottom:16px;">
+            <div class="telemetry-tile">
+              <span class="tile-title">Attendance Ratio</span>
+              <span class="tile-val" id="portal-att-pct" style="color:var(--text-muted, #64748b);">0%</span>
+              <span class="tile-sub">Batch 1 starts 05 Dec 2026</span>
+            </div>
+            <div class="telemetry-tile">
+              <span class="tile-title">Completed Hours</span>
+              <span class="tile-val" id="portal-att-hours">0 / 30 hrs</span>
+              <span class="tile-sub">Authoritative DB clock</span>
+            </div>
+            <div class="telemetry-tile">
+              <span class="tile-title">Present Days</span>
+              <span class="tile-val" id="portal-att-present" style="color:var(--text-muted, #64748b);">0 Days</span>
+              <span class="tile-sub">Starts Dec 5 (10 Days)</span>
+            </div>
+            <div class="telemetry-tile">
+              <span class="tile-title">Absent Days</span>
+              <span class="tile-val" id="portal-att-absent" style="color:var(--text-muted, #64748b);">0 Days</span>
+              <span class="tile-sub">Total records</span>
+            </div>
           </div>
-          <div class="telemetry-tile">
-            <span class="tile-title">Completed Hours</span>
-            <span class="tile-val" id="portal-att-hours">0 / 30 hrs</span>
-            <span class="tile-sub">Authoritative DB clock</span>
-          </div>
-          <div class="telemetry-tile">
-            <span class="tile-title">Present Days</span>
-            <span class="tile-val" id="portal-att-present" style="color:var(--plant-green);">0 Days</span>
-            <span class="tile-sub">Biometric verified</span>
-          </div>
-          <div class="telemetry-tile">
-            <span class="tile-title">Absent Days</span>
-            <span class="tile-val" id="portal-att-absent" style="color:var(--danger);">0 Days</span>
-            <span class="tile-sub">Total records</span>
-          </div>
-        </div>
 
         <div class="attendance-table-wrap">
           <table class="attendance-table">
@@ -2612,7 +2612,12 @@
       if (attRes.ok) {
         const attData = await attRes.json();
         const stats = attData.stats || {};
-        $('portal-att-pct').textContent = `${stats.attendancePercentage || 100}%`;
+        const attPct = stats.attendancePercentage != null ? Number(stats.attendancePercentage) : 0;
+        const attEl = $('portal-att-pct');
+        if (attEl) {
+          attEl.textContent = `${attPct}%`;
+          attEl.style.color = attPct >= 75 ? 'var(--plant-green)' : '#64748b';
+        }
         $('portal-att-hours').textContent = `${stats.completedHours || 0} / 30 hrs`;
         $('portal-att-present').textContent = `${stats.presentDays || 0} Days`;
         $('portal-att-absent').textContent = `${stats.absentDays || 0} Days`;
@@ -2629,7 +2634,9 @@
         `).join('');
 
         const tBody = $('portal-att-table-body');
-        if (tBody) tBody.innerHTML = rows || '<tr><td colspan="6" style="text-align:center;">No records.</td></tr>';
+        if (tBody) {
+          tBody.innerHTML = rows || '<tr><td colspan="6" style="text-align:center;padding:16px;color:#64748b;">No attendance recorded yet. Batch 1 training sessions commence on 05 December 2026.</td></tr>';
+        }
       }
     } catch (err) {
       console.warn('[Portal Attendance Load]', err);

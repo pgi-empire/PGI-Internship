@@ -729,7 +729,7 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
       .filter(r => r.status === 'present')
       .reduce((acc, r) => acc + Number(r.hours_logged || 0), 0);
     const totalMarked = presentDays + absentDays;
-    const attendancePct = totalMarked ? Math.round((presentDays / totalMarked) * 100) : null;
+    const attendancePct = totalMarked ? Math.round((presentDays / totalMarked) * 100) : 0;
 
     return {
       u, profile, enrollment, appRecord: effectiveApp, batch, assignedMentor, attempt, cert,
@@ -830,7 +830,7 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
         totalAssignments: 4,
         projectStatus: projectStatusLabel,
         certificateIssued: Boolean(cert),
-        certificateStatus: cert ? 'Issued' : (completedHours >= 30 && (attendancePct ?? 0) >= 75 ? 'Eligible for Issuance' : 'In Progress'),
+        certificateStatus: cert ? 'Issued' : (completedHours >= 30 && (attendancePct ?? 0) >= 75 ? 'Awaiting Admin Approval' : 'In Progress (Starts Dec 5)'),
         certificateId: cert?.certificate_id || null
       },
       notifications: notificationsList
@@ -1258,8 +1258,8 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
 
   app.get('/api/student/certificates/download.pdf', auth, portalAuth, wrap(async (req, res) => {
     const { cert, batch, enrollment, paidTrack, attRecords, studentId, attendancePct } = await loadStudentContext(req);
-    if (!cert || !cert.certificate_id) {
-      throw fail(404, 'Certificate has not been issued yet.');
+    if (!cert || !cert.certificate_id || cert.status !== 'issued') {
+      throw fail(403, 'Certificate has not been approved or issued by the administrator yet. Completion certificates require 30 verified training hours and official Admin approval.');
     }
 
     const startDate = cert.start_date || batch?.starts_on || attRecords?.[0]?.date || enrollment?.enrolled_at || cert.issued_at;

@@ -1847,17 +1847,7 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
     }
 
     if (!cert) {
-      // Allow preview generator if not found in table
-      cert = {
-        certificate_id: certId,
-        student_id: certId.replace('PGI-W26-CERT-', 'PGI-S26-'),
-        student_name: 'Priya Sundaram',
-        domain: 'Full-Stack Web Development Track',
-        duration: '30 Hours',
-        completed_hours: 30.0,
-        attendance_percentage: 92.5,
-        verification_url: `https://plantgreeninertia.com/verify/${certId}`
-      };
+      throw fail(404, 'Certificate has not been approved or issued by administrator.');
     }
 
     let startDate = cert.start_date || null;

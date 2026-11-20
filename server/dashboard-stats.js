@@ -70,14 +70,21 @@ export function formatIndianNumber(n) {
   return num.toLocaleString('en-IN');
 }
 
-export async function getStatsPayload(db) {
+export async function getStatsPayload(db, requestedBatch = null) {
   const now = Date.now();
-  if (statsCache && now < statsCacheExpiresAt) {
+  if (statsCache && now < statsCacheExpiresAt && !requestedBatch) {
     return statsCache;
   }
 
+  // Resolve active Winter Internship batch so Vijayadasami & Diwali batches are not mixed in
+  let targetBatch = requestedBatch;
+  if (!targetBatch) {
+    const { data: activeB } = await db.from('batches').select('*').eq('status', 'active').limit(1).maybeSingle();
+    targetBatch = activeB || { id: '18f819f5-3434-409b-8f47-1573ed2d6798', name: 'Winter Internship 2026' };
+  }
+
   // Re-use existing calculation powering the admin Overview cards
-  const a = await getOverviewStats(db);
+  const a = await getOverviewStats(db, targetBatch);
 
   // 1. Total Applications
   const totalAppsStr = formatIndianNumber(a?.applications?.total);
