@@ -911,12 +911,25 @@ function exportStudentsCsv() {
   }
   const cols = ['Application ID', 'Student ID', 'Name', 'Email', 'Phone', 'College', 'Domain Track', 'Mode', 'Batch', 'Mentor', 'Assessment Score (%)', 'Payment (INR)', 'Receipt No', 'Completed Hours', 'Attendance (%)', 'Status'];
   const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const formatPhoneCsv = raw => {
+    if (!raw) return '';
+    const str = String(raw).trim();
+    const digits = str.replace(/\D/g, '');
+    let clean = str;
+    if (digits.length === 12 && digits.startsWith('91')) {
+      clean = digits.slice(2);
+    } else if (digits.length === 10) {
+      clean = digits;
+    }
+    // Wrap as text formula ="..." so spreadsheet apps (Google Sheets, Excel) never distort mobile numbers into scientific notation
+    return `="${clean}"`;
+  };
   const lines = [cols.map(escCsv).join(',')].concat(rows.map(s => [
     s.applicationId,
     s.studentId,
     s.name,
     s.email,
-    s.phone,
+    formatPhoneCsv(s.phone),
     s.college,
     s.domainName,
     s.mode,
