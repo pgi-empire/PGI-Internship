@@ -114,7 +114,7 @@ document.addEventListener('DOMContentLoaded', () => {
       card.innerHTML = `
         <div class="syllabus-card-top">
           <span class="syllabus-track-badge ${badgeClass}">${badgeLabel}</span>
-          <span class="syllabus-duration">10 Days &middot; 30 Hours</span>
+          <span class="syllabus-duration">10D Training + 20D Projects &middot; 30 Days</span>
         </div>
         <h3></h3>
         <p class="syllabus-desc"></p>

@@ -196,7 +196,7 @@ function renderStudentInfo(s, t) {
     setText('ov-att-days', `Present: ${t.presentDays || 0} / ${t.totalDays || 0} Days`);
   } else {
     setText('ov-att-state', 'Starts 05 Dec 2026');
-    setText('ov-att-days', 'Batch 1 starts Dec 5 · 0 / 10 Days');
+    setText('ov-att-days', 'Batch 1 starts Dec 5 · 10 Days Training + 20 Days Projects');
   }
 
   // Remittance & Student Record

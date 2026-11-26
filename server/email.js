@@ -395,7 +395,7 @@ export function buildEnrollmentReceiptEmailHtml(d) {
 
       <table class="table">
         <tr><td class="lbl">Enrolled Track:</td><td class="val">${escapeHtml(d.courseTitle)}</td></tr>
-        <tr><td class="lbl">Cohort Duration:</td><td class="val">${escapeHtml(d.duration || '30 Hours (10 Days)')}</td></tr>
+        <tr><td class="lbl">Cohort Duration:</td><td class="val">${escapeHtml(d.duration || '30 Days (10 Days Training + 20 Days Practical Projects)')}</td></tr>
         <tr><td class="lbl">Receipt Number:</td><td class="val">${escapeHtml(d.receiptNo)}</td></tr>
         <tr><td class="lbl">Razorpay Payment ID:</td><td class="val"><code>${escapeHtml(d.transactionRef)}</code></td></tr>
         <tr><td class="lbl">Tuition Summary:</td><td class="val">${fmtWhole(basePaise)} (Fee) &minus; ${fmtWhole(discPaise)} (${discLabel}) = <strong>${fmtDec(paidPaise)} PAID</strong></td></tr>
@@ -447,7 +447,7 @@ ${d.password ? `Access Password:   ${d.password}\n` : ''}
 ENROLLMENT & PAYMENT DETAILS:
 ----------------------------
 Course Track:      ${d.courseTitle}
-Duration:          ${d.duration || '30 Hours (10 Days)'}
+Duration:          ${d.duration || '30 Days (10 Days Training + 20 Days Practical Projects)'}
 Receipt Number:    ${d.receiptNo}
 Transaction ID:    ${d.transactionRef}
 Amount Paid:       ${fmtDec(paidPaise)} (Standard ${fmtWhole(basePaise)} fee with ${fmtWhole(discPaise)} ${discDesc})

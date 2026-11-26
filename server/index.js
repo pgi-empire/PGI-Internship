@@ -406,7 +406,7 @@ app.get('/api/program', wrap(async (_req, res) => {
     timings: {
       partTime: '4:00 PM to 6:00 PM (Online) / 10:00 AM to 12:00 PM (Offline)',
       fullTime: '10:00 AM to 12:00 PM',
-      workingDays: 'Monday to Friday (10 Working Days)',
+      workingDays: 'Monday to Friday (10 Days Live Training + 20 Days Practical Projects)',
       online: '4:00 PM – 6:00 PM (Evening)',
       offline: '10:00 AM – 12:00 PM'
     },

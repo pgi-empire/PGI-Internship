@@ -1312,7 +1312,7 @@ export function filterAndSortOfficialCourses(rows = [], defaultPricePaise = BASE
         domainType: matched.domainType,
         trackId: matched.id,
         description: row.description || matched.overview,
-        duration: row.duration || '10 Days (30 Hours)',
+        duration: row.duration || '30 Days (10 Days Training + 20 Days Practical Projects)',
         skills: Array.isArray(row.skills) && row.skills.length ? row.skills : matched.toolsCovered,
         base_price_paise: Number(row.base_price_paise) || defaultPricePaise
       });

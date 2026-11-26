@@ -811,7 +811,7 @@ export function registerPayments(app, { db, auth, wrap, fail, localApplications 
       email: studentEmail,
       phone: prof?.phone || '-',
       course: paidTrack.title,
-      duration: enr.courses?.duration || '30 Hours (10 Days)',
+      duration: enr.courses?.duration || '30 Days (10 Days Training + 20 Days Practical Projects)',
       mode: modeInfo.mode,
       couponCode,
       amountPaise: enr.amount_paise ?? 99900,

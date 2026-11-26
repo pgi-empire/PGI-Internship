@@ -3315,7 +3315,7 @@ async function loadCurriculumView() {
       <div class="adm-panel" style="margin-bottom:14px;padding:14px 16px;">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
           <div style="flex:1 1 420px;">
-            <div style="font-size:0.78rem;font-weight:800;letter-spacing:0.06em;color:var(--adm-green);text-transform:uppercase;margin-bottom:4px;">${escHtml(track.domainType || 'Technical')} Track &bull; 10-Day Course Outline</div>
+            <div style="font-size:0.78rem;font-weight:800;letter-spacing:0.06em;color:var(--adm-green);text-transform:uppercase;margin-bottom:4px;">${escHtml(track.domainType || 'Technical')} Track &bull; 10-Day Training + 20-Day Project Outline</div>
             <strong style="display:block;font-size:1.02rem;color:var(--adm-navy);margin-bottom:4px;">${escHtml(track.title)}</strong>
             ${track.overview ? `<p style="margin:0;font-size:0.88rem;color:var(--adm-slate);line-height:1.45;">${escHtml(track.overview)}</p>` : ''}
           </div>

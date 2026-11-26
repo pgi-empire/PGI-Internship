@@ -34,7 +34,7 @@ const DOMAIN_PROJECT_PROFILES = [
       'Root-Cause Quality Auditing'
     ],
     methodologies: [
-      'Structured a 10-day Agile delivery roadmap incorporating MoSCoW prioritization, story-point estimation, and sprint capacity planning.',
+      'Structured an Agile delivery roadmap incorporating MoSCoW prioritization, story-point estimation, and sprint capacity planning.',
       'Authored cross-functional RACI responsibility matrices and standardized SOP checklists to cut handoff latency across service queues.',
       'Executed cycle-time tracking, bottleneck root-cause analysis (RCA), and milestone burndown reviews with cohort mentor sign-off.'
     ],

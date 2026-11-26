@@ -2510,7 +2510,7 @@
             <div class="telemetry-tile">
               <span class="tile-title">Present Days</span>
               <span class="tile-val" id="portal-att-present" style="color:var(--text-muted, #64748b);">0 Days</span>
-              <span class="tile-sub">Starts Dec 5 (10 Days)</span>
+              <span class="tile-sub">Starts Dec 5 (10D Training + 20D Projects)</span>
             </div>
             <div class="telemetry-tile">
               <span class="tile-title">Absent Days</span>
