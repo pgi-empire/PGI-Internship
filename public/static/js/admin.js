@@ -668,7 +668,98 @@ async function loadOverview() {
 // ----------------------------------------------------------------------------
 let stuSegment = 'all';
 let stuPage = 1;
+let stuSort = 'app_desc';
 const STU_PAGE_SIZE = 10;
+
+function sortStudentRows(rows, sortKey = stuSort) {
+  const parseAppIdNum = id => {
+    if (!id) return 0;
+    const m = String(id).match(/(\d+)$/);
+    return m ? parseInt(m[1], 10) : 0;
+  };
+
+  return rows.slice().sort((a, b) => {
+    const s1 = a.s || a;
+    const s2 = b.s || b;
+    switch (sortKey) {
+      case 'app_asc':
+        return parseAppIdNum(s1.applicationId) - parseAppIdNum(s2.applicationId);
+      case 'app_desc':
+        return parseAppIdNum(s2.applicationId) - parseAppIdNum(s1.applicationId);
+      case 'name_asc':
+        return (s1.name || '').localeCompare(s2.name || '', undefined, { sensitivity: 'base' });
+      case 'name_desc':
+        return (s2.name || '').localeCompare(s1.name || '', undefined, { sensitivity: 'base' });
+      case 'college_asc':
+        return (s1.college || '').localeCompare(s2.college || '', undefined, { sensitivity: 'base' });
+      case 'domain_asc':
+        return (s1.domainName || '').localeCompare(s2.domainName || '', undefined, { sensitivity: 'base' });
+      case 'domain_desc':
+        return (s2.domainName || '').localeCompare(s1.domainName || '', undefined, { sensitivity: 'base' });
+      case 'score_desc': {
+        const sc1 = (s1.score !== null && s1.score !== undefined) ? Number(s1.score) : -1;
+        const sc2 = (s2.score !== null && s2.score !== undefined) ? Number(s2.score) : -1;
+        return sc2 - sc1;
+      }
+      case 'score_asc': {
+        const sc1 = (s1.score !== null && s1.score !== undefined) ? Number(s1.score) : 999;
+        const sc2 = (s2.score !== null && s2.score !== undefined) ? Number(s2.score) : 999;
+        return sc1 - sc2;
+      }
+      case 'payment_desc': {
+        const p1 = s1.enrolled ? (Number(s1.paymentAmount) || 1) : 0;
+        const p2 = s2.enrolled ? (Number(s2.paymentAmount) || 1) : 0;
+        return p2 - p1;
+      }
+      case 'payment_asc': {
+        const p1 = s1.enrolled ? (Number(s1.paymentAmount) || 1) : 0;
+        const p2 = s2.enrolled ? (Number(s2.paymentAmount) || 1) : 0;
+        return p1 - p2;
+      }
+      case 'att_desc': {
+        const a1 = Number(s1.attendance?.percentage || 0);
+        const a2 = Number(s2.attendance?.percentage || 0);
+        return a2 - a1;
+      }
+      case 'status_asc':
+        return (s1.status || '').localeCompare(s2.status || '');
+      default:
+        return 0;
+    }
+  });
+}
+
+function setStudentSort(val) {
+  stuSort = val || 'app_desc';
+  stuPage = 1;
+  const sortSel = $('f-stu-sort');
+  if (sortSel && sortSel.value !== stuSort) sortSel.value = stuSort;
+  const expSortSel = $('exp-stu-sort');
+  if (expSortSel && expSortSel.value !== stuSort) expSortSel.value = stuSort;
+  renderStudentsTable();
+}
+
+function syncModalSort(val) {
+  setStudentSort(val);
+}
+
+function toggleStudentSort(field) {
+  if (field === 'app') {
+    stuSort = (stuSort === 'app_desc') ? 'app_asc' : 'app_desc';
+  } else if (field === 'name') {
+    stuSort = (stuSort === 'name_asc') ? 'name_desc' : 'name_asc';
+  } else if (field === 'domain') {
+    stuSort = (stuSort === 'domain_asc') ? 'domain_desc' : 'domain_asc';
+  } else if (field === 'score') {
+    stuSort = (stuSort === 'score_desc') ? 'score_asc' : 'score_desc';
+  } else if (field === 'payment') {
+    stuSort = (stuSort === 'payment_desc') ? 'payment_asc' : 'payment_desc';
+  }
+  stuPage = 1;
+  const sortSel = $('f-stu-sort');
+  if (sortSel) sortSel.value = stuSort;
+  renderStudentsTable();
+}
 
 async function loadStudents() {
   const [students, batches, mentors] = await Promise.all([
@@ -704,9 +795,9 @@ async function loadStudents() {
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
           Payment &amp; Invoices
         </button>
-        <button type="button" class="btn btn-outline btn-sm" onclick="exportStudentsCsv()">
+        <button type="button" class="btn btn-outline btn-sm" onclick="openExportStudentsModal()" title="Export students in CSV, Google Sheets, or PDF format">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          Export CSV
+          Export &amp; Download ▾
         </button>
         <button type="button" class="btn btn-green btn-sm" onclick="openAddStudentModal()">
           + Add Student
@@ -738,6 +829,17 @@ async function loadStudents() {
           <option value="Online">Online</option>
           <option value="Offline">Offline</option>
         </select>
+        <select id="f-stu-sort" class="adm-seg-select" aria-label="Sort candidates" onchange="setStudentSort(this.value)">
+          <option value="app_desc"${stuSort === 'app_desc' ? ' selected' : ''}>Sort: Newest UID First</option>
+          <option value="app_asc"${stuSort === 'app_asc' ? ' selected' : ''}>Sort: Oldest UID (0001 First)</option>
+          <option value="name_asc"${stuSort === 'name_asc' ? ' selected' : ''}>Sort: Name (A &rarr; Z)</option>
+          <option value="name_desc"${stuSort === 'name_desc' ? ' selected' : ''}>Sort: Name (Z &rarr; A)</option>
+          <option value="score_desc"${stuSort === 'score_desc' ? ' selected' : ''}>Sort: Score (Highest First)</option>
+          <option value="payment_desc"${stuSort === 'payment_desc' ? ' selected' : ''}>Sort: Enrolled / Paid First</option>
+          <option value="college_asc"${stuSort === 'college_asc' ? ' selected' : ''}>Sort: College (A &rarr; Z)</option>
+          <option value="domain_asc"${stuSort === 'domain_asc' ? ' selected' : ''}>Sort: Track (A &rarr; Z)</option>
+          <option value="att_desc"${stuSort === 'att_desc' ? ' selected' : ''}>Sort: Attendance (Highest First)</option>
+        </select>
         <div class="adm-seg-pills" role="group" aria-label="Candidate segments">
           <button type="button" class="adm-seg-pill${stuSegment === 'all' ? ' active' : ''}" data-seg="all" onclick="setStudentSegment('all')">All (${cacheStudents.length})</button>
           <button type="button" class="adm-seg-pill${stuSegment === 'enrolled' ? ' active' : ''}" data-seg="enrolled" onclick="setStudentSegment('enrolled')">Enrolled Students (${enrolledCnt})</button>
@@ -751,11 +853,21 @@ async function loadStudents() {
       <table class="data-table">
         <thead>
           <tr>
-            <th>Candidate UID</th>
-            <th>Full Name &amp; Contact</th>
-            <th>Cohort Track</th>
-            <th>Assessment Status</th>
-            <th>Payment</th>
+            <th style="cursor:pointer;user-select:none;" onclick="toggleStudentSort('app')" title="Click to sort by Candidate UID">
+              Candidate UID <span id="sort-ind-app" style="font-size:0.75rem;opacity:0.8;">↕</span>
+            </th>
+            <th style="cursor:pointer;user-select:none;" onclick="toggleStudentSort('name')" title="Click to sort by Student Name">
+              Full Name &amp; Contact <span id="sort-ind-name" style="font-size:0.75rem;opacity:0.8;">↕</span>
+            </th>
+            <th style="cursor:pointer;user-select:none;" onclick="toggleStudentSort('domain')" title="Click to sort by Track">
+              Cohort Track <span id="sort-ind-domain" style="font-size:0.75rem;opacity:0.8;">↕</span>
+            </th>
+            <th style="cursor:pointer;user-select:none;" onclick="toggleStudentSort('score')" title="Click to sort by Assessment Score">
+              Assessment Status <span id="sort-ind-score" style="font-size:0.75rem;opacity:0.8;">↕</span>
+            </th>
+            <th style="cursor:pointer;user-select:none;" onclick="toggleStudentSort('payment')" title="Click to sort by Payment">
+              Payment <span id="sort-ind-payment" style="font-size:0.75rem;opacity:0.8;">↕</span>
+            </th>
             <th>Actions</th>
           </tr>
         </thead>
@@ -786,7 +898,7 @@ function getFilteredStudents() {
   const dom = $('f-stu-dom')?.value || '';
   const mode = ($('f-stu-mode')?.value || '').toLowerCase();
 
-  return cacheStudents.map((s, idx) => ({ s, idx })).filter(({ s }) => {
+  const filtered = cacheStudents.map((s, idx) => ({ s, idx })).filter(({ s }) => {
     if (stuSegment === 'enrolled' && !s.enrolled) return false;
     if (stuSegment === 'pending' && (s.enrolled || (s.score !== null && s.score !== undefined && s.testStatus !== 'not_attempted'))) return false;
     if (stuSegment === 'gate' && !s.attendance?.meetsCriteria) return false;
@@ -799,12 +911,29 @@ function getFilteredStudents() {
     }
     return true;
   });
+
+  return sortStudentRows(filtered, stuSort);
 }
 
 function renderStudentsTable() {
   const tbody = $('stu-tbody');
   const foot = $('stu-table-foot');
   if (!tbody) return;
+
+  ['app', 'name', 'domain', 'score', 'payment'].forEach(k => {
+    const el = $(`sort-ind-${k}`);
+    if (!el) return;
+    if (stuSort.startsWith(k)) {
+      el.textContent = stuSort.endsWith('_asc') ? ' ▲' : ' ▼';
+      el.style.color = 'var(--adm-green)';
+      el.style.fontWeight = '800';
+    } else {
+      el.textContent = ' ↕';
+      el.style.color = 'inherit';
+      el.style.opacity = '0.5';
+      el.style.fontWeight = 'normal';
+    }
+  });
 
   const rows = getFilteredStudents();
   const total = rows.length;
@@ -903,9 +1032,118 @@ function renderStudentsTable() {
   }
 }
 
-function exportStudentsCsv() {
-  const rows = getFilteredStudents().map(({ s }) => s);
-  if (!rows.length) {
+function openExportStudentsModal() {
+  const dom = $('f-stu-dom')?.value || '';
+  const mode = $('f-stu-mode')?.value || '';
+  const currentFiltered = getFilteredStudents();
+  const count = currentFiltered.length;
+
+  openModal(`
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px;">
+      <div>
+        <span class="adm-hero-pill" style="background:#E0F2FE;color:#0369A1;border-color:#BAE6FD;">EXPORT REGISTRY</span>
+        <h3 style="margin:5px 0 2px;font-family:'Space Grotesk',sans-serif;font-size:1.2rem;color:var(--adm-navy);">Export &amp; Download Students</h3>
+        <p style="margin:0;font-size:0.86rem;color:var(--adm-slate);">Export filtered student dossier with custom sorting into CSV, Google Sheets, or PDF report.</p>
+      </div>
+      <button type="button" class="btn btn-outline btn-sm" onclick="closeModal()">Close</button>
+    </div>
+
+    <div style="background:#F8FAFC;border:1px solid var(--adm-line);border-radius:12px;padding:12px 14px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+      <div>
+        <div style="font-size:0.75rem;font-weight:800;letter-spacing:0.05em;color:var(--adm-muted);text-transform:uppercase;">Selected Dataset Scope</div>
+        <div style="font-size:1.05rem;font-weight:700;color:var(--adm-navy);margin-top:2px;">
+          <strong>${count}</strong> Candidate Record${count === 1 ? '' : 's'}
+        </div>
+        <div style="font-size:0.82rem;color:var(--adm-slate);margin-top:2px;">
+          Segment: <strong>${escHtml(stuSegment.toUpperCase())}</strong> &bull; Track: <strong>${escHtml(dom || 'All Tracks')}</strong> &bull; Mode: <strong>${escHtml(mode || 'All Modes')}</strong>
+        </div>
+      </div>
+      <div style="min-width:240px;flex:1 1 240px;max-width:320px;">
+        <label class="f-lbl" for="exp-stu-sort" style="font-size:0.78rem;margin-bottom:4px;display:block;">Sort Order Before Export:</label>
+        <select id="exp-stu-sort" class="f-ctrl" style="padding:6px 10px;font-size:0.86rem;" onchange="syncModalSort(this.value)">
+          <option value="app_desc"${stuSort === 'app_desc' ? ' selected' : ''}>Application ID (Newest first)</option>
+          <option value="app_asc"${stuSort === 'app_asc' ? ' selected' : ''}>Application ID (Oldest first: 0001)</option>
+          <option value="name_asc"${stuSort === 'name_asc' ? ' selected' : ''}>Student Name (A &rarr; Z)</option>
+          <option value="name_desc"${stuSort === 'name_desc' ? ' selected' : ''}>Student Name (Z &rarr; A)</option>
+          <option value="score_desc"${stuSort === 'score_desc' ? ' selected' : ''}>Assessment Score (High to Low)</option>
+          <option value="payment_desc"${stuSort === 'payment_desc' ? ' selected' : ''}>Enrolled &amp; Paid First</option>
+          <option value="college_asc"${stuSort === 'college_asc' ? ' selected' : ''}>College Name (A &rarr; Z)</option>
+          <option value="domain_asc"${stuSort === 'domain_asc' ? ' selected' : ''}>Track / Domain (A &rarr; Z)</option>
+          <option value="att_desc"${stuSort === 'att_desc' ? ' selected' : ''}>Attendance % (High to Low)</option>
+        </select>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-bottom:12px;">
+      <!-- Card 1: CSV -->
+      <div style="border:1px solid var(--adm-line);border-radius:12px;padding:14px;display:flex;flex-direction:column;justify-content:space-between;background:#FFFFFF;box-shadow:0 1px 3px rgba(0,0,0,0.03);">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+            <span style="display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;background:#DCFCE7;color:#166534;">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+            </span>
+            <h4 style="margin:0;font-size:0.96rem;font-weight:700;color:var(--adm-navy);">CSV Spreadsheet</h4>
+          </div>
+          <p style="margin:0 0 12px;font-size:0.82rem;color:var(--adm-slate);line-height:1.42;">
+            Compatible with <strong>Microsoft Excel</strong> and Numbers. Mobile numbers formatted with text formulas (<code>="1234567890"</code>) to prevent scientific notation (<code>8.44E+09</code>).
+          </p>
+        </div>
+        <button type="button" class="btn btn-green btn-sm" style="width:100%;justify-content:center;" onclick="downloadSortedStudentsCsv()">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Download CSV (.csv)
+        </button>
+      </div>
+
+      <!-- Card 2: Google Sheets -->
+      <div style="border:1px solid var(--adm-line);border-radius:12px;padding:14px;display:flex;flex-direction:column;justify-content:space-between;background:#FFFFFF;box-shadow:0 1px 3px rgba(0,0,0,0.03);">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+            <span style="display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;background:#DBEAFE;color:#1E40AF;">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+            </span>
+            <h4 style="margin:0;font-size:0.96rem;font-weight:700;color:var(--adm-navy);">Google Sheets</h4>
+          </div>
+          <p style="margin:0 0 12px;font-size:0.82rem;color:var(--adm-slate);line-height:1.42;">
+            Instant clipboard copy! Click below, then paste (Ctrl+V) into Google Sheets. Phone numbers are text-escaped so Google Sheets shows all 10 digits intact.
+          </p>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <button type="button" class="btn btn-outline btn-sm" style="width:100%;justify-content:center;border-color:#2563EB;color:#2563EB;font-weight:700;" onclick="copyStudentsToClipboard()">
+            📋 Copy for Google Sheets
+          </button>
+          <a href="https://sheets.new" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="width:100%;justify-content:center;text-decoration:none;font-size:0.78rem;">
+            Open blank sheets.new ↗
+          </a>
+        </div>
+      </div>
+
+      <!-- Card 3: PDF Document -->
+      <div style="border:1px solid var(--adm-line);border-radius:12px;padding:14px;display:flex;flex-direction:column;justify-content:space-between;background:#FFFFFF;box-shadow:0 1px 3px rgba(0,0,0,0.03);">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+            <span style="display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;background:#FEE2E2;color:#991B1B;">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M10 12h4"/><path d="M10 16h4"/></svg>
+            </span>
+            <h4 style="margin:0;font-size:0.96rem;font-weight:700;color:var(--adm-navy);">PDF Report</h4>
+          </div>
+          <p style="margin:0 0 12px;font-size:0.82rem;color:var(--adm-slate);line-height:1.42;">
+            Formatted landscape document with official PGI headers, statistics, and clean printable tables. Prepares your browser to <strong>Save as PDF</strong> or print.
+          </p>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" style="width:100%;justify-content:center;border-color:#DC2626;color:#DC2626;font-weight:700;" onclick="printStudentsPdfReport()">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+          🖨️ Generate &amp; Save as PDF
+        </button>
+      </div>
+    </div>
+  `);
+}
+
+function downloadSortedStudentsCsv(sortKey) {
+  const chosenSort = sortKey || $('exp-stu-sort')?.value || stuSort;
+  const filtered = getFilteredStudents();
+  const sorted = sortStudentRows(filtered, chosenSort).map(({ s }) => s);
+  if (!sorted.length) {
     showToast('No candidate rows to export.', true);
     return;
   }
@@ -924,7 +1162,7 @@ function exportStudentsCsv() {
     // Wrap as text formula ="..." so spreadsheet apps (Google Sheets, Excel) never distort mobile numbers into scientific notation
     return `="${clean}"`;
   };
-  const lines = [cols.map(escCsv).join(',')].concat(rows.map(s => [
+  const lines = [cols.map(escCsv).join(',')].concat(sorted.map(s => [
     s.applicationId,
     s.studentId,
     s.name,
@@ -947,12 +1185,299 @@ function exportStudentsCsv() {
   const objUrl = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = objUrl;
-  a.download = `pgi-students-${stuSegment}.csv`;
+  a.download = `pgi-students-${stuSegment}-${chosenSort}.csv`;
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(objUrl), 1500);
-  showToast(`Exported ${rows.length} candidate row(s) to CSV.`);
+  showToast(`Exported ${sorted.length} candidate row(s) to CSV (${chosenSort}).`);
+}
+
+function exportStudentsCsv() {
+  downloadSortedStudentsCsv(stuSort);
+}
+
+function copyStudentsToClipboard() {
+  const sortKey = $('exp-stu-sort')?.value || stuSort;
+  const filtered = getFilteredStudents();
+  const sorted = sortStudentRows(filtered, sortKey).map(({ s }) => s);
+  if (!sorted.length) {
+    showToast('No students to copy.', true);
+    return;
+  }
+  const headers = ['Application ID', 'Student ID', 'Name', 'Email', 'Phone', 'College', 'Domain Track', 'Mode', 'Batch', 'Mentor', 'Assessment Score (%)', 'Payment (INR)', 'Receipt No', 'Completed Hours', 'Attendance (%)', 'Status'];
+  const cleanPhone = raw => {
+    if (!raw) return '';
+    const digits = String(raw).replace(/\D/g, '');
+    if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
+    return digits || String(raw).trim();
+  };
+
+  const lines = [headers.join('\t')].concat(sorted.map(s => [
+    s.applicationId || '',
+    s.studentId || '',
+    s.name || '',
+    s.email || '',
+    "'" + cleanPhone(s.phone),
+    s.college || '',
+    s.domainName || '',
+    s.mode || '',
+    s.assignedBatch || '',
+    s.assignedMentor || '',
+    s.score ?? '',
+    s.enrolled ? (s.paymentAmount || 0) : 0,
+    s.receiptNo || '',
+    s.attendance?.completedHours ?? 0,
+    s.attendance?.percentage ?? 0,
+    s.status || ''
+  ].map(v => String(v ?? '').replace(/[\t\r\n]/g, ' ')).join('\t')));
+
+  const tsv = lines.join('\n');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(tsv).then(() => {
+      showToast(`✓ Copied ${sorted.length} student rows to clipboard! Open Google Sheets and press Ctrl+V.`);
+    }).catch(() => {
+      fallbackCopyText(tsv, sorted.length);
+    });
+  } else {
+    fallbackCopyText(tsv, sorted.length);
+  }
+}
+
+function fallbackCopyText(text, count) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand('copy');
+  ta.remove();
+  showToast(`✓ Copied ${count} student rows to clipboard! Open Google Sheets and press Ctrl+V.`);
+}
+
+function printStudentsPdfReport() {
+  const sortKey = $('exp-stu-sort')?.value || stuSort;
+  const filtered = getFilteredStudents();
+  const sorted = sortStudentRows(filtered, sortKey).map(({ s }) => s);
+  if (!sorted.length) {
+    showToast('No students to print.', true);
+    return;
+  }
+
+  const cleanPhone = raw => {
+    if (!raw) return '—';
+    const digits = String(raw).replace(/\D/g, '');
+    if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
+    return digits || String(raw).trim();
+  };
+
+  const rowsHtml = sorted.map((s, i) => `
+    <tr>
+      <td style="text-align:center;font-weight:600;font-size:10px;">${i + 1}</td>
+      <td style="font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:700;white-space:nowrap;">${escHtml(s.applicationId || '—')}<br><span style="font-size:9.5px;color:#059669;">${escHtml(s.studentId || '')}</span></td>
+      <td><strong>${escHtml(s.name || '—')}</strong><br><span style="font-size:10px;color:#64748B;">${escHtml(s.email || '')}</span></td>
+      <td style="font-family:'JetBrains Mono',monospace;font-size:10.5px;white-space:nowrap;">${escHtml(cleanPhone(s.phone))}</td>
+      <td style="font-size:10.5px;">${escHtml(s.college || '—')}</td>
+      <td style="font-size:10.5px;"><strong>${escHtml(s.domainName || '—')}</strong><br><span style="font-size:9.5px;color:#64748B;">${escHtml(s.mode || 'Online')}</span></td>
+      <td style="text-align:center;font-weight:700;font-size:11px;">${s.score !== null && s.score !== undefined ? `${Math.round(s.score)}%` : '<span style="color:#94A3B8;">—</span>'}</td>
+      <td style="text-align:right;font-size:11px;">${s.enrolled ? `₹${s.paymentAmount || 0}` : '<span style="color:#94A3B8;">Unpaid</span>'}</td>
+      <td style="text-align:center;font-size:10.5px;">${s.attendance?.percentage ?? 0}%<br><span style="font-size:9.5px;color:#64748B;">${s.attendance?.completedHours ?? 0}h</span></td>
+      <td style="text-align:center;"><span class="badge ${s.enrolled ? 'badge-green' : (s.score >= 30 ? 'badge-blue' : 'badge-gray')}">${escHtml(s.status || 'applied')}</span></td>
+    </tr>
+  `).join('');
+
+  const nowStr = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+  const enrolledCount = sorted.filter(s => Boolean(s.enrolled)).length;
+
+  const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>PGI Winter Internship 2026 - Student Registry (${sorted.length} records)</title>
+  <style>
+    @page {
+      size: A4 landscape;
+      margin: 8mm 10mm 10mm 10mm;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      color: #0F172A;
+      background: #FFFFFF;
+      margin: 0;
+      padding: 12px;
+      font-size: 11px;
+      line-height: 1.35;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      border-bottom: 2px solid #059669;
+      padding-bottom: 8px;
+      margin-bottom: 12px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 18px;
+      color: #064E3B;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+    }
+    .brand p {
+      margin: 2px 0 0;
+      font-size: 11px;
+      color: #475569;
+    }
+    .meta {
+      text-align: right;
+      font-size: 10px;
+      color: #64748B;
+    }
+    .kpi-row {
+      display: flex;
+      gap: 16px;
+      margin-bottom: 12px;
+    }
+    .kpi {
+      background: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      border-radius: 6px;
+      padding: 6px 12px;
+      flex: 1;
+    }
+    .kpi-lbl {
+      font-size: 9px;
+      text-transform: uppercase;
+      font-weight: 700;
+      color: #64748B;
+      letter-spacing: 0.05em;
+    }
+    .kpi-val {
+      font-size: 15px;
+      font-weight: 800;
+      color: #064E3B;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 10.5px;
+    }
+    thead {
+      display: table-header-group;
+    }
+    tr {
+      page-break-inside: avoid;
+    }
+    th {
+      background: #F1F5F9;
+      color: #334155;
+      font-weight: 700;
+      text-align: left;
+      padding: 6px 8px;
+      border: 1px solid #CBD5E1;
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    td {
+      padding: 6px 8px;
+      border: 1px solid #E2E8F0;
+      vertical-align: top;
+    }
+    tbody tr:nth-child(even) {
+      background: #F8FAFC;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 9.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+    .badge-green { background: #DCFCE7; color: #166534; }
+    .badge-blue { background: #DBEAFE; color: #1E40AF; }
+    .badge-gray { background: #F1F5F9; color: #475569; }
+    .footer {
+      margin-top: 14px;
+      font-size: 9.5px;
+      color: #94A3B8;
+      display: flex;
+      justify-content: space-between;
+      border-top: 1px solid #E2E8F0;
+      padding-top: 6px;
+    }
+    @media print {
+      body { padding: 0; }
+      .no-print { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="no-print" style="background:#FEF3C7;border:1px solid #FCD34D;color:#92400E;padding:8px 12px;border-radius:6px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;">
+    <span><strong>Tip:</strong> In the print preview dialog, set Destination to <strong>Save as PDF</strong> and Layout to <strong>Landscape</strong>.</span>
+    <button onclick="window.print()" style="background:#059669;color:white;border:none;padding:5px 12px;border-radius:4px;font-weight:700;cursor:pointer;">Print / Save as PDF</button>
+  </div>
+  <div class="header">
+    <div class="brand">
+      <h1>Plant Green Inertia &bull; Winter Internship 2026</h1>
+      <p>Official Candidate &amp; Student Registry Dossier (10 Days Training &bull; 20 Days Practical Projects)</p>
+    </div>
+    <div class="meta">
+      <div><strong>Generated:</strong> ${nowStr} (IST)</div>
+      <div><strong>Total Records:</strong> ${sorted.length} | <strong>Enrolled:</strong> ${enrolledCount}</div>
+      <div><strong>Sorted By:</strong> ${escHtml(sortKey)}</div>
+    </div>
+  </div>
+  <div class="kpi-row">
+    <div class="kpi"><div class="kpi-lbl">Total Candidates</div><div class="kpi-val">${sorted.length}</div></div>
+    <div class="kpi"><div class="kpi-lbl">Verified Enrolled</div><div class="kpi-val">${enrolledCount}</div></div>
+    <div class="kpi"><div class="kpi-lbl">Active Segment</div><div class="kpi-val">${escHtml(stuSegment.toUpperCase())}</div></div>
+    <div class="kpi"><div class="kpi-lbl">Verification Gate</div><div class="kpi-val">30 Hours &ge;75% Att.</div></div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:26px;text-align:center;">#</th>
+        <th style="width:105px;">Candidate UID</th>
+        <th>Student Name &amp; Email</th>
+        <th style="width:95px;">Mobile</th>
+        <th>College / Institute</th>
+        <th>Track &amp; Mode</th>
+        <th style="width:55px;text-align:center;">Score</th>
+        <th style="width:65px;text-align:right;">Payment</th>
+        <th style="width:65px;text-align:center;">Attendance</th>
+        <th style="width:75px;text-align:center;">Status</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rowsHtml}
+    </tbody>
+  </table>
+  <div class="footer">
+    <span>Plant Green Inertia Pvt. Ltd. &bull; Confidential Administrative Report</span>
+    <span>Page auto-paginated by browser print engine</span>
+  </div>
+  <script>
+    window.onload = function() {
+      setTimeout(function() {
+        window.print();
+      }, 400);
+    };
+  <\/script>
+</body>
+</html>`;
+
+  const printWin = window.open('', '_blank');
+  if (printWin) {
+    printWin.document.open();
+    printWin.document.write(html);
+    printWin.document.close();
+  } else {
+    showToast('Pop-up blocked. Please allow pop-ups for this site to generate PDF.', true);
+  }
 }
 
 function openAddStudentModal() {
