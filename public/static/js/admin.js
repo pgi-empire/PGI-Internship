@@ -669,7 +669,129 @@ async function loadOverview() {
 let stuSegment = 'all';
 let stuPage = 1;
 let stuSort = 'app_desc';
+let stuDateFrom = '';
+let stuDateTo = '';
 const STU_PAGE_SIZE = 10;
+
+function formatAppDate(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true
+  });
+}
+
+function setStudentDateFilter(from, to) {
+  stuDateFrom = from || '';
+  stuDateTo = to || '';
+  stuPage = 1;
+  const fromEl = $('f-stu-from');
+  if (fromEl) fromEl.value = stuDateFrom;
+  const toEl = $('f-stu-to');
+  if (toEl) toEl.value = stuDateTo;
+  renderStudentsTable();
+}
+
+function setStudentDatePreset(preset) {
+  const now = new Date();
+  const toISO = d => {
+    const pad = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  };
+  const todayStr = toISO(now);
+  let fromStr = '';
+  let toStr = '';
+
+  if (preset === 'today') {
+    fromStr = todayStr;
+    toStr = todayStr;
+  } else if (preset === 'yesterday') {
+    const y = new Date(now);
+    y.setDate(y.getDate() - 1);
+    fromStr = toISO(y);
+    toStr = toISO(y);
+  } else if (preset === 'last3') {
+    const d = new Date(now);
+    d.setDate(d.getDate() - 2);
+    fromStr = toISO(d);
+    toStr = todayStr;
+  } else if (preset === 'last7') {
+    const d = new Date(now);
+    d.setDate(d.getDate() - 6);
+    fromStr = toISO(d);
+    toStr = todayStr;
+  } else if (preset === 'last30') {
+    const d = new Date(now);
+    d.setDate(d.getDate() - 29);
+    fromStr = toISO(d);
+    toStr = todayStr;
+  } else if (preset === 'all') {
+    fromStr = '';
+    toStr = '';
+  }
+
+  setStudentDateFilter(fromStr, toStr);
+
+  const preSel = $('f-stu-date-preset');
+  if (preSel && preSel.value !== preset) preSel.value = preset;
+}
+
+function updateModalDateFilter(from, to) {
+  stuDateFrom = from || '';
+  stuDateTo = to || '';
+  const currentFiltered = getFilteredStudents();
+  const count = currentFiltered.length;
+  const countEl = $('exp-stu-count');
+  if (countEl) countEl.innerHTML = `<strong>${count}</strong> Candidate Record${count === 1 ? '' : 's'}`;
+  const scopeEl = $('exp-stu-date-summary');
+  if (scopeEl) {
+    if (stuDateFrom && stuDateTo) {
+      scopeEl.textContent = `✓ Filtered from ${stuDateFrom} to ${stuDateTo}`;
+    } else if (stuDateFrom) {
+      scopeEl.textContent = `✓ Filtered from ${stuDateFrom} onwards`;
+    } else if (stuDateTo) {
+      scopeEl.textContent = `✓ Filtered up to ${stuDateTo}`;
+    } else {
+      scopeEl.textContent = 'Showing all registration dates';
+    }
+  }
+  const fFrom = $('f-stu-from');
+  if (fFrom) fFrom.value = stuDateFrom;
+  const fTo = $('f-stu-to');
+  if (fTo) fTo.value = stuDateTo;
+  renderStudentsTable();
+}
+
+function applyModalDatePreset(preset) {
+  setStudentDatePreset(preset);
+  const currentFiltered = getFilteredStudents();
+  const count = currentFiltered.length;
+  const countEl = $('exp-stu-count');
+  if (countEl) countEl.innerHTML = `<strong>${count}</strong> Candidate Record${count === 1 ? '' : 's'}`;
+  const scopeEl = $('exp-stu-date-summary');
+  if (scopeEl) {
+    if (stuDateFrom && stuDateTo) {
+      scopeEl.textContent = `✓ Filtered from ${stuDateFrom} to ${stuDateTo}`;
+    } else if (stuDateFrom) {
+      scopeEl.textContent = `✓ Filtered from ${stuDateFrom} onwards`;
+    } else if (stuDateTo) {
+      scopeEl.textContent = `✓ Filtered up to ${stuDateTo}`;
+    } else {
+      scopeEl.textContent = 'Showing all registration dates';
+    }
+  }
+  const fromEl = $('exp-stu-from');
+  if (fromEl) fromEl.value = stuDateFrom;
+  const toEl = $('exp-stu-to');
+  if (toEl) toEl.value = stuDateTo;
+}
 
 function sortStudentRows(rows, sortKey = stuSort) {
   const parseAppIdNum = id => {
@@ -682,6 +804,16 @@ function sortStudentRows(rows, sortKey = stuSort) {
     const s1 = a.s || a;
     const s2 = b.s || b;
     switch (sortKey) {
+      case 'date_desc': {
+        const t1 = s1.appliedAt ? new Date(s1.appliedAt).getTime() : 0;
+        const t2 = s2.appliedAt ? new Date(s2.appliedAt).getTime() : 0;
+        return t2 - t1;
+      }
+      case 'date_asc': {
+        const t1 = s1.appliedAt ? new Date(s1.appliedAt).getTime() : 0;
+        const t2 = s2.appliedAt ? new Date(s2.appliedAt).getTime() : 0;
+        return t1 - t2;
+      }
       case 'app_asc':
         return parseAppIdNum(s1.applicationId) - parseAppIdNum(s2.applicationId);
       case 'app_desc':
@@ -829,15 +961,32 @@ async function loadStudents() {
           <option value="Online">Online</option>
           <option value="Offline">Offline</option>
         </select>
+        <select id="f-stu-date-preset" class="adm-seg-select" aria-label="Date range preset" onchange="setStudentDatePreset(this.value)">
+          <option value="all">Date: All Time</option>
+          <option value="today">Date: Registered Today</option>
+          <option value="yesterday">Date: Yesterday</option>
+          <option value="last3">Date: Last 3 Days</option>
+          <option value="last7">Date: Last 7 Days</option>
+          <option value="last30">Date: Last 30 Days</option>
+        </select>
+        <div style="display:inline-flex;align-items:center;gap:4px;background:#F8FAFC;border:1px solid var(--adm-line);border-radius:8px;padding:3px 8px;font-size:0.8rem;">
+          <span style="font-size:0.75rem;color:var(--adm-muted);font-weight:700;">From:</span>
+          <input type="date" id="f-stu-from" value="${stuDateFrom}" style="border:none;background:transparent;font-size:0.78rem;color:var(--adm-navy);padding:1px;" onchange="setStudentDateFilter(this.value, $('f-stu-to')?.value)" title="Registration start date">
+          <span style="font-size:0.75rem;color:var(--adm-muted);font-weight:700;">To:</span>
+          <input type="date" id="f-stu-to" value="${stuDateTo}" style="border:none;background:transparent;font-size:0.78rem;color:var(--adm-navy);padding:1px;" onchange="setStudentDateFilter($('f-stu-from')?.value, this.value)" title="Registration end date">
+          ${stuDateFrom || stuDateTo ? `<button type="button" onclick="setStudentDatePreset('all')" style="border:none;background:none;color:#DC2626;cursor:pointer;font-size:0.85rem;font-weight:800;padding:0 2px;" title="Reset Date Filter">&times;</button>` : ''}
+        </div>
         <select id="f-stu-sort" class="adm-seg-select" aria-label="Sort candidates" onchange="setStudentSort(this.value)">
           <option value="app_desc"${stuSort === 'app_desc' ? ' selected' : ''}>Sort: Newest UID First</option>
           <option value="app_asc"${stuSort === 'app_asc' ? ' selected' : ''}>Sort: Oldest UID (0001 First)</option>
+          <option value="date_desc"${stuSort === 'date_desc' ? ' selected' : ''}>Sort: Registration Date (Newest)</option>
+          <option value="date_asc"${stuSort === 'date_asc' ? ' selected' : ''}>Sort: Registration Date (Oldest)</option>
           <option value="name_asc"${stuSort === 'name_asc' ? ' selected' : ''}>Sort: Name (A &rarr; Z)</option>
           <option value="name_desc"${stuSort === 'name_desc' ? ' selected' : ''}>Sort: Name (Z &rarr; A)</option>
           <option value="score_desc"${stuSort === 'score_desc' ? ' selected' : ''}>Sort: Score (Highest First)</option>
           <option value="payment_desc"${stuSort === 'payment_desc' ? ' selected' : ''}>Sort: Enrolled / Paid First</option>
           <option value="college_asc"${stuSort === 'college_asc' ? ' selected' : ''}>Sort: College (A &rarr; Z)</option>
-          <option value="domain_asc"${stuSort === 'domain_asc' ? ' selected' : ''}>Sort: Track (A &rarr; Z)</option>
+          <option value="domain_asc"${stuSort === 'domain_asc' ? ' selected' : ''}>Track (A &rarr; Z)</option>
           <option value="att_desc"${stuSort === 'att_desc' ? ' selected' : ''}>Sort: Attendance (Highest First)</option>
         </select>
         <div class="adm-seg-pills" role="group" aria-label="Candidate segments">
@@ -897,6 +1046,8 @@ function getFilteredStudents() {
   const q = ($('f-stu-q')?.value || '').trim().toLowerCase();
   const dom = $('f-stu-dom')?.value || '';
   const mode = ($('f-stu-mode')?.value || '').toLowerCase();
+  const dateFrom = $('f-stu-from')?.value || stuDateFrom || '';
+  const dateTo = $('f-stu-to')?.value || stuDateTo || '';
 
   const filtered = cacheStudents.map((s, idx) => ({ s, idx })).filter(({ s }) => {
     if (stuSegment === 'enrolled' && !s.enrolled) return false;
@@ -908,6 +1059,15 @@ function getFilteredStudents() {
       const hay = [s.name, s.email, s.phone, s.applicationId, s.studentId, s.college, s.domainName, s.referralCode, s.receiptNo]
         .filter(Boolean).join(' ').toLowerCase();
       if (!hay.includes(q)) return false;
+    }
+    if (dateFrom || dateTo) {
+      if (!s.appliedAt) return false;
+      const appDate = new Date(s.appliedAt);
+      if (isNaN(appDate.getTime())) return false;
+      const pad = n => String(n).padStart(2, '0');
+      const appDateStr = `${appDate.getFullYear()}-${pad(appDate.getMonth() + 1)}-${pad(appDate.getDate())}`;
+      if (dateFrom && appDateStr < dateFrom) return false;
+      if (dateTo && appDateStr > dateTo) return false;
     }
     return true;
   });
@@ -972,6 +1132,7 @@ function renderStudentsTable() {
         <td>
           <span class="adm-uid-chip">${escHtml(uidLabel)}</span>
           ${s.studentId && s.studentId !== uidLabel ? `<div style="font-family:'JetBrains Mono',monospace;font-size:0.78rem;color:var(--adm-green);font-weight:700;margin-top:4px;">${escHtml(s.studentId)}</div>` : ''}
+          ${s.appliedAt ? `<div style="font-size:0.75rem;color:var(--adm-muted);margin-top:3px;" title="Registration Date">${escHtml(formatAppDate(s.appliedAt))}</div>` : ''}
         </td>
         <td>
           <div style="display:flex;align-items:center;gap:11px;min-width:210px;">
@@ -1043,15 +1204,43 @@ function openExportStudentsModal() {
       <div>
         <span class="adm-hero-pill" style="background:#E0F2FE;color:#0369A1;border-color:#BAE6FD;">EXPORT REGISTRY</span>
         <h3 style="margin:5px 0 2px;font-family:'Space Grotesk',sans-serif;font-size:1.2rem;color:var(--adm-navy);">Export &amp; Download Students</h3>
-        <p style="margin:0;font-size:0.86rem;color:var(--adm-slate);">Export filtered student dossier with custom sorting into CSV, Google Sheets, or PDF report.</p>
+        <p style="margin:0;font-size:0.86rem;color:var(--adm-slate);">Filter by registration date range, sort order, and export directly to CSV, Google Sheets, or PDF.</p>
       </div>
       <button type="button" class="btn btn-outline btn-sm" onclick="closeModal()">Close</button>
+    </div>
+
+    <!-- Date Range & Preset Bar -->
+    <div style="background:#F8FAFC;border:1px solid var(--adm-line);border-radius:12px;padding:12px 14px;margin-bottom:14px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+        <span style="font-size:0.75rem;font-weight:800;letter-spacing:0.05em;color:var(--adm-muted);text-transform:uppercase;">📅 Registration Date Filter</span>
+        <div style="display:flex;gap:4px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:0.75rem;" onclick="applyModalDatePreset('all')">All Time</button>
+          <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:0.75rem;" onclick="applyModalDatePreset('today')">Today</button>
+          <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:0.75rem;" onclick="applyModalDatePreset('yesterday')">Yesterday</button>
+          <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:0.75rem;" onclick="applyModalDatePreset('last3')">Last 3 Days</button>
+          <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:0.75rem;" onclick="applyModalDatePreset('last7')">Last 7 Days</button>
+          <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:0.75rem;" onclick="applyModalDatePreset('last30')">Last 30 Days</button>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+        <div>
+          <label class="f-lbl" for="exp-stu-from" style="font-size:0.76rem;margin-bottom:2px;display:block;">From Registration Date:</label>
+          <input type="date" id="exp-stu-from" class="f-ctrl" value="${stuDateFrom}" style="padding:5px 8px;font-size:0.84rem;" onchange="updateModalDateFilter(this.value, $('exp-stu-to')?.value)">
+        </div>
+        <div>
+          <label class="f-lbl" for="exp-stu-to" style="font-size:0.76rem;margin-bottom:2px;display:block;">To Registration Date:</label>
+          <input type="date" id="exp-stu-to" class="f-ctrl" value="${stuDateTo}" style="padding:5px 8px;font-size:0.84rem;" onchange="updateModalDateFilter($('exp-stu-from')?.value, this.value)">
+        </div>
+      </div>
+      <div id="exp-stu-date-summary" style="font-size:0.8rem;color:var(--adm-green);font-weight:600;margin-top:6px;">
+        ${stuDateFrom && stuDateTo ? `✓ Filtered from ${stuDateFrom} to ${stuDateTo}` : (stuDateFrom ? `✓ Filtered from ${stuDateFrom} onwards` : (stuDateTo ? `✓ Filtered up to ${stuDateTo}` : 'Showing all registration dates'))}
+      </div>
     </div>
 
     <div style="background:#F8FAFC;border:1px solid var(--adm-line);border-radius:12px;padding:12px 14px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
       <div>
         <div style="font-size:0.75rem;font-weight:800;letter-spacing:0.05em;color:var(--adm-muted);text-transform:uppercase;">Selected Dataset Scope</div>
-        <div style="font-size:1.05rem;font-weight:700;color:var(--adm-navy);margin-top:2px;">
+        <div id="exp-stu-count" style="font-size:1.05rem;font-weight:700;color:var(--adm-navy);margin-top:2px;">
           <strong>${count}</strong> Candidate Record${count === 1 ? '' : 's'}
         </div>
         <div style="font-size:0.82rem;color:var(--adm-slate);margin-top:2px;">
@@ -1063,6 +1252,8 @@ function openExportStudentsModal() {
         <select id="exp-stu-sort" class="f-ctrl" style="padding:6px 10px;font-size:0.86rem;" onchange="syncModalSort(this.value)">
           <option value="app_desc"${stuSort === 'app_desc' ? ' selected' : ''}>Application ID (Newest first)</option>
           <option value="app_asc"${stuSort === 'app_asc' ? ' selected' : ''}>Application ID (Oldest first: 0001)</option>
+          <option value="date_desc"${stuSort === 'date_desc' ? ' selected' : ''}>Registration Date (Newest first)</option>
+          <option value="date_asc"${stuSort === 'date_asc' ? ' selected' : ''}>Registration Date (Oldest first)</option>
           <option value="name_asc"${stuSort === 'name_asc' ? ' selected' : ''}>Student Name (A &rarr; Z)</option>
           <option value="name_desc"${stuSort === 'name_desc' ? ' selected' : ''}>Student Name (Z &rarr; A)</option>
           <option value="score_desc"${stuSort === 'score_desc' ? ' selected' : ''}>Assessment Score (High to Low)</option>
@@ -1122,7 +1313,7 @@ function openExportStudentsModal() {
         <div>
           <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
             <span style="display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;background:#FEE2E2;color:#991B1B;">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M10 12h4"/><path d="M10 16h4"/></svg>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
             </span>
             <h4 style="margin:0;font-size:0.96rem;font-weight:700;color:var(--adm-navy);">PDF Report</h4>
           </div>
@@ -1144,10 +1335,10 @@ function downloadSortedStudentsCsv(sortKey) {
   const filtered = getFilteredStudents();
   const sorted = sortStudentRows(filtered, chosenSort).map(({ s }) => s);
   if (!sorted.length) {
-    showToast('No candidate rows to export.', true);
+    showToast('No candidate rows to export for the selected date range.', true);
     return;
   }
-  const cols = ['Application ID', 'Student ID', 'Name', 'Email', 'Phone', 'College', 'Domain Track', 'Mode', 'Batch', 'Mentor', 'Assessment Score (%)', 'Payment (INR)', 'Receipt No', 'Completed Hours', 'Attendance (%)', 'Status'];
+  const cols = ['Application ID', 'Student ID', 'Applied Date', 'Name', 'Email', 'Phone', 'College', 'Domain Track', 'Mode', 'Batch', 'Mentor', 'Assessment Score (%)', 'Payment (INR)', 'Receipt No', 'Completed Hours', 'Attendance (%)', 'Status'];
   const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const formatPhoneCsv = raw => {
     if (!raw) return '';
@@ -1165,6 +1356,7 @@ function downloadSortedStudentsCsv(sortKey) {
   const lines = [cols.map(escCsv).join(',')].concat(sorted.map(s => [
     s.applicationId,
     s.studentId,
+    formatAppDate(s.appliedAt),
     s.name,
     s.email,
     formatPhoneCsv(s.phone),
@@ -1185,7 +1377,8 @@ function downloadSortedStudentsCsv(sortKey) {
   const objUrl = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = objUrl;
-  a.download = `pgi-students-${stuSegment}-${chosenSort}.csv`;
+  const dateTag = (stuDateFrom || stuDateTo) ? `-${stuDateFrom || 'start'}_to_${stuDateTo || 'now'}` : '';
+  a.download = `pgi-students-${stuSegment}${dateTag}-${chosenSort}.csv`;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -1202,10 +1395,10 @@ function copyStudentsToClipboard() {
   const filtered = getFilteredStudents();
   const sorted = sortStudentRows(filtered, sortKey).map(({ s }) => s);
   if (!sorted.length) {
-    showToast('No students to copy.', true);
+    showToast('No students to copy for the selected date range.', true);
     return;
   }
-  const headers = ['Application ID', 'Student ID', 'Name', 'Email', 'Phone', 'College', 'Domain Track', 'Mode', 'Batch', 'Mentor', 'Assessment Score (%)', 'Payment (INR)', 'Receipt No', 'Completed Hours', 'Attendance (%)', 'Status'];
+  const headers = ['Application ID', 'Student ID', 'Applied Date', 'Name', 'Email', 'Phone', 'College', 'Domain Track', 'Mode', 'Batch', 'Mentor', 'Assessment Score (%)', 'Payment (INR)', 'Receipt No', 'Completed Hours', 'Attendance (%)', 'Status'];
   const cleanPhone = raw => {
     if (!raw) return '';
     const digits = String(raw).replace(/\D/g, '');
@@ -1216,6 +1409,7 @@ function copyStudentsToClipboard() {
   const lines = [headers.join('\t')].concat(sorted.map(s => [
     s.applicationId || '',
     s.studentId || '',
+    formatAppDate(s.appliedAt),
     s.name || '',
     s.email || '',
     "'" + cleanPhone(s.phone),
@@ -1261,7 +1455,7 @@ function printStudentsPdfReport() {
   const filtered = getFilteredStudents();
   const sorted = sortStudentRows(filtered, sortKey).map(({ s }) => s);
   if (!sorted.length) {
-    showToast('No students to print.', true);
+    showToast('No students to print for the selected date range.', true);
     return;
   }
 
@@ -1275,7 +1469,11 @@ function printStudentsPdfReport() {
   const rowsHtml = sorted.map((s, i) => `
     <tr>
       <td style="text-align:center;font-weight:600;font-size:10px;">${i + 1}</td>
-      <td style="font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:700;white-space:nowrap;">${escHtml(s.applicationId || '—')}<br><span style="font-size:9.5px;color:#059669;">${escHtml(s.studentId || '')}</span></td>
+      <td style="font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:700;white-space:nowrap;">
+        ${escHtml(s.applicationId || '—')}<br>
+        <span style="font-size:9.5px;color:#059669;">${escHtml(s.studentId || '')}</span>
+        ${s.appliedAt ? `<br><span style="font-size:9px;color:#64748B;font-weight:normal;">${escHtml(formatAppDate(s.appliedAt))}</span>` : ''}
+      </td>
       <td><strong>${escHtml(s.name || '—')}</strong><br><span style="font-size:10px;color:#64748B;">${escHtml(s.email || '')}</span></td>
       <td style="font-family:'JetBrains Mono',monospace;font-size:10.5px;white-space:nowrap;">${escHtml(cleanPhone(s.phone))}</td>
       <td style="font-size:10.5px;">${escHtml(s.college || '—')}</td>
@@ -1289,6 +1487,7 @@ function printStudentsPdfReport() {
 
   const nowStr = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
   const enrolledCount = sorted.filter(s => Boolean(s.enrolled)).length;
+  const dateRangeLabel = stuDateFrom || stuDateTo ? `${stuDateFrom || 'Start'} to ${stuDateTo || 'Now'}` : 'All Time';
 
   const html = `<!DOCTYPE html>
 <html>
@@ -1427,6 +1626,7 @@ function printStudentsPdfReport() {
     </div>
     <div class="meta">
       <div><strong>Generated:</strong> ${nowStr} (IST)</div>
+      <div><strong>Date Range Filter:</strong> ${escHtml(dateRangeLabel)}</div>
       <div><strong>Total Records:</strong> ${sorted.length} | <strong>Enrolled:</strong> ${enrolledCount}</div>
       <div><strong>Sorted By:</strong> ${escHtml(sortKey)}</div>
     </div>
@@ -1435,13 +1635,13 @@ function printStudentsPdfReport() {
     <div class="kpi"><div class="kpi-lbl">Total Candidates</div><div class="kpi-val">${sorted.length}</div></div>
     <div class="kpi"><div class="kpi-lbl">Verified Enrolled</div><div class="kpi-val">${enrolledCount}</div></div>
     <div class="kpi"><div class="kpi-lbl">Active Segment</div><div class="kpi-val">${escHtml(stuSegment.toUpperCase())}</div></div>
-    <div class="kpi"><div class="kpi-lbl">Verification Gate</div><div class="kpi-val">30 Hours &ge;75% Att.</div></div>
+    <div class="kpi"><div class="kpi-lbl">Date Window</div><div class="kpi-val">${escHtml(dateRangeLabel)}</div></div>
   </div>
   <table>
     <thead>
       <tr>
         <th style="width:26px;text-align:center;">#</th>
-        <th style="width:105px;">Candidate UID</th>
+        <th style="width:115px;">Candidate UID &amp; Date</th>
         <th>Student Name &amp; Email</th>
         <th style="width:95px;">Mobile</th>
         <th>College / Institute</th>
