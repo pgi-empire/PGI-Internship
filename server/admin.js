@@ -27,6 +27,7 @@ import {
 import { batchTools, bustBatchCache } from './batches.js';
 import { buildCertificatePDF, certificateNumber, verifyCertificateEligibility } from './certificate.js';
 import { buildReceiptPDF } from './receipt.js';
+import { sendEnrollmentReceiptEmail } from './email.js';
 
 // Fallback in-memory stores for offline testing / fast dev
 const localAuditLogs = [];
@@ -543,9 +544,443 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
     res.json(filtered);
   });
 
-  // Add New Candidate / Student Manually from Admin Console
+  async function generateUniqueAppId() {
+    try {
+      const { data, error } = await db.rpc('next_pgi_application_id');
+      if (!error && data) return data;
+    } catch {}
+    for (let i = 0; i < 6; i++) {
+      const candidate = 'PGI-W26-' + String(Math.floor(1000 + Math.random() * 9000));
+      try {
+        const { data: ex } = await db.from('internship_applications').select('id').eq('application_id', candidate).maybeSingle();
+        if (!ex) return candidate;
+      } catch {
+        return candidate;
+      }
+    }
+    return 'PGI-W26-' + crypto.randomBytes(2).toString('hex').toUpperCase();
+  }
+
+  async function resolveCourseForDomain(domainName, domainType) {
+    const canonical = resolveCanonicalDomain(domainName) || String(domainName || '').trim() || 'Web Development & Full Stack Development';
+    const trackObj = SYLLABUS_TRACKS.find(t => t.title.toLowerCase() === canonical.toLowerCase()) || null;
+    const resolvedType = trackObj?.domainType || (domainType === 'Non-Technical' ? 'Non-Technical' : 'Technical');
+    let course = null;
+    try {
+      const { data: courseRows } = await db.from('courses').select('id,title,duration,base_price_paise');
+      const list = Array.isArray(courseRows) ? courseRows : [];
+      course = list.find(c => String(c.title || '').trim().toLowerCase() === canonical.toLowerCase())
+        || list.find(c => String(c.title || '').trim().toLowerCase().includes(canonical.toLowerCase()))
+        || list.find(c => canonical.toLowerCase().includes(String(c.title || '').trim().toLowerCase()))
+        || list[0]
+        || null;
+    } catch {}
+    return {
+      courseId: course?.id || null,
+      courseTitle: course?.title || canonical,
+      domainName: canonical,
+      domainType: resolvedType
+    };
+  }
+
+  async function findExistingCandidateContext({ targetId = null, applicationId = null, applicationRecordId = null, email = '', phoneNorm = '' } = {}) {
+    let appRow = null;
+    const cleanAppId = String(applicationId || '').trim().toUpperCase();
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const isUuid = v => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v || ''));
+
+    try {
+      if (applicationRecordId && isUuid(applicationRecordId)) {
+        const { data } = await db.from('internship_applications').select('*').eq('id', applicationRecordId).maybeSingle();
+        if (data) appRow = data;
+      }
+      if (!appRow && cleanAppId) {
+        const { data } = await db.from('internship_applications').select('*').ilike('application_id', cleanAppId).maybeSingle();
+        if (data) appRow = data;
+      }
+      if (!appRow && cleanEmail) {
+        const { data } = await db.from('internship_applications').select('*').ilike('email', cleanEmail).limit(1).maybeSingle();
+        if (data) appRow = data;
+      }
+      if (!appRow && phoneNorm.length === 10) {
+        const { data } = await db.from('internship_applications').select('*').eq('phone_norm', phoneNorm).limit(1).maybeSingle();
+        if (data) appRow = data;
+      }
+      if (!appRow && targetId && isUuid(targetId)) {
+        const { data } = await db.from('internship_applications').select('*').eq('id', targetId).maybeSingle();
+        if (data) appRow = data;
+      }
+    } catch {}
+
+    const effectiveEmail = cleanEmail || String(appRow?.email || '').trim().toLowerCase();
+    let authUser = null;
+    try {
+      if (targetId && isUuid(targetId) && db.auth?.admin?.getUserById) {
+        const { data: uRes } = await db.auth.admin.getUserById(targetId);
+        if (uRes?.user) authUser = uRes.user;
+      }
+      if (!authUser && db.auth?.admin?.listUsers) {
+        const { data: uList } = await db.auth.admin.listUsers({ page: 1, perPage: 1000 });
+        const users = uList?.users || [];
+        authUser = users.find(u => effectiveEmail && String(u.email || '').toLowerCase() === effectiveEmail)
+          || (cleanAppId ? users.find(u => String(u.user_metadata?.application_id || '').toUpperCase() === cleanAppId) : null)
+          || null;
+      }
+    } catch {}
+
+    return { appRow, authUser };
+  }
+
+  /**
+   * Enrolls a new or existing candidate who paid directly via GPay or Cash.
+   * Provisions Student ID, Receipt No, Secret Key, Profile, Payment Order, and Enrollment.
+   */
+  async function enrollDirectPaidStudent({ req, b, targetId = null }) {
+    const rawMethod = String(b.paymentMethod || 'gpay').trim().toLowerCase();
+    if (!['gpay', 'cash'].includes(rawMethod)) {
+      throw fail(400, 'Payment method must be gpay or cash.');
+    }
+    const paymentMethodLabel = rawMethod === 'cash' ? 'Cash' : 'GPay';
+
+    const phoneRaw = String(b.phone || '').replace(/\D/g, '');
+    const phoneNorm = phoneRaw.length > 10 ? phoneRaw.slice(-10) : phoneRaw;
+    if (phoneNorm.length !== 10) throw fail(400, 'Please enter a valid 10-digit mobile number.');
+
+    const rawEmail = String(b.email || '').trim().toLowerCase();
+    if (rawEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+      throw fail(400, 'Please enter a valid email address.');
+    }
+
+    const { appRow, authUser } = await findExistingCandidateContext({
+      targetId,
+      applicationId: b.applicationId,
+      applicationRecordId: b.applicationRecordId,
+      email: rawEmail,
+      phoneNorm
+    });
+
+    const fullName = String(b.fullName || b.name || appRow?.full_name || '').trim();
+    if (fullName.length < 2) throw fail(400, 'Candidate full name is required (min 2 chars).');
+
+    const effectiveEmail = rawEmail
+      || String(appRow?.email || authUser?.email || '').trim().toLowerCase()
+      || `${rawMethod}.${phoneNorm}@pgi-student.local`;
+
+    const amountRupees = b.amountPaise != null
+      ? Number(b.amountPaise) / 100
+      : Number(b.amountRupees ?? b.feePaid ?? 999);
+    if (!Number.isFinite(amountRupees) || amountRupees <= 0) {
+      throw fail(400, 'Please enter a valid positive fee amount (INR).');
+    }
+    const amountPaise = Math.round(amountRupees * 100);
+
+    const college = String(b.college || appRow?.college || 'Engineering College').trim();
+    const department = String(b.department || appRow?.department || 'Computer Science').trim();
+    const passedOutYear = String(b.passedOutYear || appRow?.passed_out_year || '2026').trim();
+    const internshipPeriod = String(b.internshipPeriod || appRow?.internship_period || '1 month').trim();
+    const mode = String(b.mode || appRow?.mode || 'Online').toLowerCase() === 'offline' ? 'Offline' : 'Online';
+    const { courseId, domainName, domainType } = await resolveCourseForDomain(
+      b.domainName || appRow?.domain_name || 'Web Development & Full Stack Development',
+      b.domainType || appRow?.domain_type
+    );
+
+    let batchId = b.batchId || appRow?.assigned_batch_id || null;
+    let batchName = 'Winter Internship 2026';
+    try {
+      const { data: batchRows } = await db.from('batches').select('id,name,status');
+      const list = Array.isArray(batchRows) ? batchRows : [];
+      const active = (batchId && list.find(x => x.id === batchId)) || list.find(x => x.status === 'active') || list[0];
+      if (active) {
+        batchId = batchId || active.id;
+        batchName = active.name || batchName;
+      }
+    } catch {}
+    const mentorId = b.mentorId || appRow?.assigned_mentor_id || null;
+
+    // Ensure Auth User exists (or reuse existing auth user)
+    let userId = authUser?.id || null;
+    let existingMeta = authUser?.user_metadata || {};
+    const appId = appRow?.application_id || existingMeta.application_id || await generateUniqueAppId();
+
+    const cleanPrefix = fullName.replace(/[^a-zA-Z]/g, '').slice(0, 2).toUpperCase() || 'PG';
+    const secretKey = existingMeta.portal_access_key
+      || `PGI-${cleanPrefix}${phoneNorm.slice(-4)}!26`;
+
+    if (!userId) {
+      if (db.auth?.admin?.createUser) {
+        const { data: createdAuth, error: createErr } = await db.auth.admin.createUser({
+          email: effectiveEmail,
+          password: secretKey,
+          email_confirm: true,
+          user_metadata: {
+            application_id: appId,
+            full_name: fullName,
+            phone: phoneNorm,
+            domain_type: domainType,
+            domain_name: domainName,
+            mode,
+            email_verified: true
+          }
+        });
+        if (createErr) throw fail(500, 'Could not create student login account: ' + createErr.message);
+        userId = createdAuth?.user?.id;
+        existingMeta = createdAuth?.user?.user_metadata || {};
+      } else {
+        userId = crypto.randomUUID();
+      }
+    }
+
+    // Prevent duplicate active enrollments
+    try {
+      const { data: existingEnrs } = await db.from('enrollments').select('id,student_id,status').eq('user_id', userId).limit(5);
+      const activeEnr = (Array.isArray(existingEnrs) ? existingEnrs : (existingEnrs ? [existingEnrs] : []))
+        .find(e => !['cancelled', 'refunded', 'failed', 'dropped'].includes(String(e?.status || 'active').toLowerCase()));
+      if (activeEnr) {
+        throw fail(409, `Student ${fullName} is already enrolled (${activeEnr.student_id || 'Active'}).`);
+      }
+    } catch (e) {
+      if (e?.status === 409) throw e;
+    }
+
+    // Provision Student ID & Receipt No
+    let studentId = existingMeta.student_id || null;
+    if (!studentId) {
+      try {
+        const { data: profExisting } = await db.from('profiles').select('student_id').eq('id', userId).maybeSingle();
+        if (profExisting?.student_id) studentId = profExisting.student_id;
+      } catch {}
+    }
+    if (!studentId) {
+      try {
+        const { data: sId, error: sErr } = await db.rpc('next_student_id');
+        if (!sErr && sId) studentId = sId;
+      } catch {}
+      if (!studentId) studentId = `PGI-S26-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    }
+
+    let receiptNo = null;
+    try {
+      const { data: rNo, error: rErr } = await db.rpc('next_receipt_no');
+      if (!rErr && rNo) receiptNo = rNo;
+    } catch {}
+    if (!receiptNo) receiptNo = `REC-PGI-W26-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+
+    const customNote = String(b.adminNotes || b.note || '').trim();
+    const nowIso = new Date().toISOString();
+    const randTag = crypto.randomBytes(2).toString('hex').toUpperCase();
+    const rawPayRef = String(b.paymentRef || b.transactionRef || '').trim();
+    const txRef = rawPayRef || `pay_${rawMethod}_direct_${phoneNorm}_${randTag}`;
+    const manualOrderId = `manual_${rawMethod}_${studentId.replace(/[^A-Z0-9]/gi, '')}_${randTag}`;
+    const methodCodeTag = `${paymentMethodLabel.toUpperCase()}-DIRECT-${Math.round(amountRupees)}`;
+
+    // 1. Upsert profile
+    const { error: profErr } = await db.from('profiles').upsert({
+      id: userId,
+      full_name: fullName,
+      phone: phoneNorm,
+      phone_norm: phoneNorm,
+      student_id: studentId,
+      role: 'student',
+      mode
+    }, { onConflict: 'id' });
+    if (profErr) throw fail(500, 'Failed to save student profile: ' + profErr.message);
+
+    // 2. Insert or update application row
+    const adminNoteText = customNote
+      ? `${paymentMethodLabel} ₹${amountRupees} (${txRef}) — ${customNote}`
+      : `${paymentMethodLabel} ₹${amountRupees} (${txRef})`;
+
+    if (appRow?.id) {
+      const { error: appUpdErr } = await db.from('internship_applications').update({
+        full_name: fullName,
+        email: effectiveEmail,
+        phone: phoneNorm,
+        phone_norm: phoneNorm,
+        college,
+        domain_type: domainType,
+        domain_name: domainName,
+        mode,
+        status: 'enrolled',
+        assigned_batch_id: batchId,
+        assigned_mentor_id: mentorId,
+        admin_notes: appRow.admin_notes ? `${appRow.admin_notes} | ${adminNoteText}` : adminNoteText,
+        updated_at: nowIso
+      }).eq('id', appRow.id);
+      if (appUpdErr) throw fail(500, 'Failed to update application: ' + appUpdErr.message);
+    } else {
+      const { error: appInsErr } = await db.from('internship_applications').insert({
+        application_id: appId,
+        full_name: fullName,
+        email: effectiveEmail,
+        phone: phoneNorm,
+        phone_norm: phoneNorm,
+        college,
+        department,
+        passed_out_year: passedOutYear,
+        domain_type: domainType,
+        domain_name: domainName,
+        mode,
+        duration: '30 Hours',
+        internship_period: internshipPeriod,
+        address: String(b.address || `Direct ${paymentMethodLabel} Enrollment`).trim(),
+        why_hire: String(b.whyHire || `Enrolled via Admin (${paymentMethodLabel} ₹${amountRupees}).`).trim(),
+        assigned_batch_id: batchId,
+        assigned_mentor_id: mentorId,
+        admin_notes: adminNoteText,
+        status: 'enrolled'
+      });
+      if (appInsErr) throw fail(500, 'Failed to create application record: ' + appInsErr.message);
+    }
+
+    // 3. Find and redeem any existing scholarship coupon
+    let couponRow = null;
+    try {
+      const { data: coupData } = await db.from('scholarship_coupons')
+        .select('*')
+        .or(`user_id.eq.${userId},student_email.ilike.${effectiveEmail},application_id.eq.${appId}`)
+        .limit(1)
+        .maybeSingle();
+      couponRow = coupData || null;
+      if (couponRow?.id) {
+        await db.from('scholarship_coupons').update({
+          status: 'redeemed',
+          redeemed_at: nowIso,
+          course_id: courseId,
+          times_used: (Number(couponRow.times_used) || 0) + 1
+        }).eq('id', couponRow.id);
+      }
+    } catch {}
+
+    // 4. Create payment_orders record so revenue & Payments tab reflect GPay/Cash settlements
+    let paymentOrderId = null;
+    try {
+      const { data: poData, error: poErr } = await db.from('payment_orders').insert({
+        user_id: userId,
+        course_id: courseId,
+        coupon_id: couponRow?.id || null,
+        amount_paise: amountPaise,
+        currency: 'INR',
+        razorpay_order_id: manualOrderId,
+        razorpay_payment_id: txRef,
+        status: 'paid',
+        paid_at: nowIso,
+        batch_id: batchId,
+        student_id: studentId,
+        is_test: false,
+        coupon_code: couponRow?.code || methodCodeTag
+      }).select().single();
+      if (!poErr && poData?.id) paymentOrderId = poData.id;
+    } catch {}
+
+    // 5. Create active enrollment record
+    const enrPayload = {
+      user_id: userId,
+      batch_id: batchId,
+      course_id: courseId,
+      coupon_id: couponRow?.id || null,
+      payment_order_id: paymentOrderId,
+      amount_paise: amountPaise,
+      kind: 'paid',
+      transaction_ref: txRef,
+      student_id: studentId,
+      receipt_no: receiptNo,
+      status: 'active',
+      mode,
+      is_test: false,
+      coupon_code: couponRow?.code || methodCodeTag,
+      enrolled_at: nowIso
+    };
+    const { data: enrData, error: enrErr } = await db.from('enrollments').insert(enrPayload).select().single();
+    if (enrErr) throw fail(500, 'Failed to create enrollment record: ' + enrErr.message);
+
+    // 6. Sync Auth user metadata & Student Portal Secret Key
+    try {
+      if (db.auth?.admin?.updateUserById) {
+        const updatePayload = {
+          user_metadata: {
+            ...existingMeta,
+            application_id: appId,
+            student_id: studentId,
+            portal_access_key: secretKey,
+            full_name: fullName,
+            phone: phoneNorm,
+            domain_type: domainType,
+            domain_name: domainName,
+            mode
+          }
+        };
+        if (!existingMeta.dob && !appRow?.dob) {
+          updatePayload.password = secretKey;
+        }
+        await db.auth.admin.updateUserById(userId, updatePayload);
+      }
+    } catch (err) {
+      console.warn('[Admin Direct Payment Auth Sync]', err?.message || err);
+    }
+
+    // 7. Best-effort receipt email (skip placeholder .local addresses)
+    if (!effectiveEmail.endsWith('.local')) {
+      try {
+        await sendEnrollmentReceiptEmail({
+          studentName: fullName,
+          studentId,
+          email: effectiveEmail,
+          password: secretKey,
+          courseTitle: domainName,
+          mode,
+          receiptNo,
+          amountPaise,
+          transactionRef: txRef,
+          enrollmentId: enrData?.id || studentId,
+          batchName,
+          mentorName: 'Unassigned',
+          couponCode: couponRow?.code || methodCodeTag,
+          date: new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })
+        });
+      } catch {}
+    }
+
+    await logAudit(req, 'ENROLL_DIRECT_PAYMENT', 'student', userId, {
+      paymentMethod: rawMethod,
+      amountPaise,
+      studentId,
+      receiptNo,
+      applicationId: appId,
+      transactionRef: txRef,
+      email: effectiveEmail
+    });
+
+    return {
+      ok: true,
+      enrolled: true,
+      applicationId: appId,
+      studentId,
+      receiptNo,
+      secretKey,
+      email: effectiveEmail,
+      name: fullName,
+      phone: phoneNorm,
+      college,
+      domainType,
+      domainName,
+      mode,
+      paymentMethod: rawMethod,
+      paymentMethodLabel,
+      amountRupees,
+      transactionRef: txRef,
+      adminNotes: adminNoteText
+    };
+  }
+
+  // Add New Candidate / Student Manually from Admin Console (Unpaid Application OR Paid via GPay/Cash)
   A('post', '/students', async (req, res) => {
     const b = req.body || {};
+    const paymentMethod = String(b.paymentMethod || 'unpaid').trim().toLowerCase();
+    if (paymentMethod === 'gpay' || paymentMethod === 'cash') {
+      const result = await enrollDirectPaidStudent({ req, b });
+      return res.json(result);
+    }
+
     const fullName = String(b.fullName || b.name || '').trim();
     const email = String(b.email || '').trim().toLowerCase();
     const phoneRaw = String(b.phone || '').replace(/\D/g, '');
@@ -572,7 +1007,7 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
       .catch(() => ({ data: null }));
     if (existing) throw fail(409, `Candidate with ${email} already exists (${existing.application_id}).`);
 
-    const appId = 'PGI-W26-' + String(Math.floor(1000 + Math.random() * 9000));
+    const appId = await generateUniqueAppId();
     const record = {
       application_id: appId,
       full_name: fullName,
@@ -599,6 +1034,16 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
 
     await logAudit(req, 'CREATE_STUDENT', 'student', data?.id || appId, { email, applicationId: appId, domainName });
     res.json({ ok: true, applicationId: appId, student: data });
+  });
+
+  // Record GPay or Cash Payment & Enroll an Existing Unpaid Candidate
+  A('post', '/students/:id/record-payment', async (req, res) => {
+    const result = await enrollDirectPaidStudent({
+      req,
+      b: req.body || {},
+      targetId: req.params.id
+    });
+    res.json(result);
   });
 
   // Assign Domain, Batch, Mentor to Student

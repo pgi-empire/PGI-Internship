@@ -931,7 +931,10 @@ async function loadStudents() {
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           Export &amp; Download ▾
         </button>
-        <button type="button" class="btn btn-green btn-sm" onclick="openAddStudentModal()">
+        <button type="button" class="btn btn-green btn-sm" onclick="openAddStudentModal('gpay')" title="Add or enroll a student who paid via GPay or Cash">
+          + GPay / Cash Student
+        </button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="openAddStudentModal('unpaid')">
           + Add Student
         </button>
         <button type="button" class="btn btn-danger btn-sm" onclick="openRemoveAllStudentsModal()">
@@ -1160,7 +1163,8 @@ function renderStudentsTable() {
             ? `<div style="font-weight:700;font-size:0.92rem;color:var(--adm-navy);">Paid &bull; ${fmtRupees(s.paymentAmount)}</div>
                <div style="font-family:'JetBrains Mono',monospace;font-size:0.82rem;color:var(--adm-muted);">Inv #${escHtml(s.receiptNo || 'PGI-REC')}</div>`
             : `<div style="font-size:0.88rem;color:var(--adm-muted);font-weight:600;">Unpaid</div>
-               ${s.coupon ? `<div style="font-family:'JetBrains Mono',monospace;font-size:0.82rem;color:var(--adm-blue);margin-top:2px;">${escHtml(s.coupon)}</div>` : ''}`}
+               ${s.coupon ? `<div style="font-family:'JetBrains Mono',monospace;font-size:0.82rem;color:var(--adm-blue);margin-top:2px;">${escHtml(s.coupon)}</div>` : ''}
+               <button type="button" class="btn btn-outline btn-sm" style="margin-top:5px;padding:3px 8px;font-size:0.75rem;" onclick="openRecordPaymentModal(${idx})">+ GPay / Cash</button>`}
         </td>
         <td>
           <div class="adm-row-actions">
@@ -1680,38 +1684,188 @@ function printStudentsPdfReport() {
   }
 }
 
-function openAddStudentModal() {
+function openRecordPaymentModal(idx) {
+  const s = cacheStudents[idx];
+  if (!s) return;
+  openAddStudentModal('gpay', s);
+}
+
+function toggleAddStudentPaymentMode(method) {
+  const paySection = $('add-pay-section');
+  const emailInput = $('add-email');
+  const emailLabel = $('add-email-lbl');
+  const submitBtn = $('btn-add-stu-submit');
+  const isPaid = method === 'gpay' || method === 'cash';
+
+  if (paySection) paySection.style.display = isPaid ? 'block' : 'none';
+  if (emailInput) emailInput.required = !isPaid;
+  if (emailLabel) {
+    emailLabel.textContent = isPaid
+      ? 'Email Address (optional for GPay/Cash — links existing applicant)'
+      : 'Email Address *';
+  }
+  if (submitBtn) {
+    submitBtn.textContent = isPaid
+      ? `Confirm ${method === 'cash' ? 'Cash' : 'GPay'} Payment & Enroll`
+      : 'Register Candidate';
+  }
+  const refInput = $('add-pay-ref');
+  if (refInput) {
+    refInput.placeholder = method === 'cash'
+      ? 'Optional Cash Receipt / Note (auto-generated if blank)'
+      : 'Optional GPay / UPI Ref ID (auto-generated if blank)';
+  }
+}
+
+function setDirectPayAmount(amt) {
+  const el = $('add-pay-amount');
+  if (el) el.value = String(amt);
+}
+
+function showEnrolledCredentialsModal(res) {
+  const portalUrl = `https://internship.plantgreeninertia.com/student-login.html?uid=${encodeURIComponent(res.studentId || '')}`;
+  const waText = [
+    `Welcome to Plant Green Inertia Winter Internship 2026!`,
+    ``,
+    `Name: ${res.name}`,
+    `Track: ${res.domainName} (${res.mode})`,
+    `Payment: ${res.paymentMethodLabel || 'Paid'} ₹${res.amountRupees} (${res.receiptNo})`,
+    ``,
+    `Student Portal Login:`,
+    `URL: ${portalUrl}`,
+    `Private Key (Student ID): ${res.studentId}`,
+    `Secret Key: ${res.secretKey}`
+  ].join('\n');
+
+  window.__lastEnrolledWaText = waText;
+
+  openModal(`
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:14px;">
+      <div>
+        <span class="adm-hero-pill" style="background:#DCFCE7;color:#166534;">ENROLLMENT CONFIRMED</span>
+        <h3 style="margin:6px 0 0;font-family:'Space Grotesk',sans-serif;font-size:1.2rem;">${escHtml(res.name)} Enrolled</h3>
+        <div style="font-size:0.86rem;color:var(--adm-muted);margin-top:2px;">
+          ${escHtml(res.paymentMethodLabel || 'Direct')} &bull; ₹${escHtml(res.amountRupees)} &bull; Receipt #${escHtml(res.receiptNo)}
+        </div>
+      </div>
+      <button type="button" class="btn btn-outline btn-sm" onclick="closeModal()">Close</button>
+    </div>
+
+    <div style="background:#F0FDF4;border:1.5px solid #86EFAC;border-radius:12px;padding:14px 16px;margin-bottom:14px;">
+      <div style="font-size:0.78rem;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#166534;margin-bottom:8px;">Student Portal Credentials</div>
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;font-size:0.9rem;">
+        <div>
+          <div style="font-size:0.75rem;color:var(--adm-muted);">Private Key (Student ID)</div>
+          <strong style="font-family:'JetBrains Mono',monospace;font-size:1rem;color:#0F172A;">${escHtml(res.studentId)}</strong>
+        </div>
+        <div>
+          <div style="font-size:0.75rem;color:var(--adm-muted);">Secret Key</div>
+          <strong style="font-family:'JetBrains Mono',monospace;font-size:1rem;color:#166534;">${escHtml(res.secretKey)}</strong>
+        </div>
+        <div>
+          <div style="font-size:0.75rem;color:var(--adm-muted);">Candidate UID</div>
+          <span style="font-family:'JetBrains Mono',monospace;">${escHtml(res.applicationId || '—')}</span>
+        </div>
+        <div>
+          <div style="font-size:0.75rem;color:var(--adm-muted);">Track &amp; Mode</div>
+          <span>${escHtml(res.domainName)} (${escHtml(res.mode)})</span>
+        </div>
+      </div>
+      <div style="margin-top:10px;font-size:0.8rem;color:#334155;word-break:break-all;">
+        <strong>Login URL:</strong> <a href="${escHtml(portalUrl)}" target="_blank" rel="noopener">${escHtml(portalUrl)}</a>
+      </div>
+    </div>
+
+    <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
+      <button type="button" class="btn btn-outline" onclick="closeModal()">Done</button>
+      <button type="button" class="btn btn-green" onclick="copyEnrolledWhatsAppMsg()">Copy Credentials for WhatsApp</button>
+    </div>
+  `);
+}
+
+function copyEnrolledWhatsAppMsg() {
+  const txt = window.__lastEnrolledWaText || '';
+  if (!txt) return;
+  navigator.clipboard?.writeText(txt).then(
+    () => showToast('Student credentials copied to clipboard!'),
+    () => showToast('Could not access clipboard. Copy credentials from the box above.', true)
+  );
+}
+
+function openAddStudentModal(defaultMethod = 'unpaid', existingStudent = null) {
+  const s = existingStudent || null;
+  const method = (defaultMethod === 'gpay' || defaultMethod === 'cash') ? defaultMethod : 'unpaid';
   const batchOptions = ['<option value="">-- Default Cohort --</option>'].concat(
-    cacheBatches.map(b => `<option value="${escHtml(b.id)}">${escHtml(b.name)}</option>`)
+    cacheBatches.map(b => `<option value="${escHtml(b.id)}"${s?.assignedBatchId === b.id ? ' selected' : ''}>${escHtml(b.name)}</option>`)
   ).join('');
   const mentorOptions = ['<option value="">-- Assign Later --</option>'].concat(
-    cacheMentors.map(m => `<option value="${escHtml(m.id)}">${escHtml(m.name)}</option>`)
+    cacheMentors.map(m => `<option value="${escHtml(m.id)}"${s?.assignedMentorId === m.id ? ' selected' : ''}>${escHtml(m.name)}</option>`)
   ).join('');
+
+  const isExisting = Boolean(s);
+  const titleText = isExisting
+    ? `Record GPay / Cash Payment — ${escHtml(s.name)}`
+    : 'Add Student / Direct Payment';
+  const pillText = isExisting ? escHtml(s.applicationId || 'EXISTING APPLICANT') : 'MANUAL ENTRY / DIRECT PAYMENT';
 
   openModal(`
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
       <div>
-        <span class="adm-hero-pill">MANUAL ENTRY</span>
-        <h3 style="margin:4px 0 0;font-family:'Space Grotesk',sans-serif;font-size:1.18rem;">Add Student / Candidate</h3>
+        <span class="adm-hero-pill">${pillText}</span>
+        <h3 style="margin:4px 0 0;font-family:'Space Grotesk',sans-serif;font-size:1.18rem;">${titleText}</h3>
       </div>
       <button type="button" class="btn btn-outline btn-sm" onclick="closeModal()">Close</button>
     </div>
     <form onsubmit="event.preventDefault(); submitNewStudent();">
+      <input id="add-existing-id" type="hidden" value="${escHtml(s?.id || '')}">
+      <input id="add-existing-app-id" type="hidden" value="${escHtml(s?.applicationId || '')}">
+      <input id="add-existing-app-rec-id" type="hidden" value="${escHtml(s?.applicationRecordId || '')}">
+
+      <div style="background:#F8FAFC;border:1px solid var(--adm-line);border-radius:10px;padding:10px 12px;margin-bottom:12px;">
+        <label class="f-lbl" for="add-pay-method" style="margin-bottom:6px;">Payment Settlement Type *</label>
+        <select id="add-pay-method" class="f-ctrl" style="margin-bottom:0;font-weight:700;" onchange="toggleAddStudentPaymentMode(this.value)">
+          ${isExisting ? '' : `<option value="unpaid"${method === 'unpaid' ? ' selected' : ''}>Unpaid (Candidate Application Only)</option>`}
+          <option value="gpay"${method === 'gpay' ? ' selected' : ''}>Paid via GPay / UPI Direct</option>
+          <option value="cash"${method === 'cash' ? ' selected' : ''}>Paid via Cash</option>
+        </select>
+      </div>
+
+      <div id="add-pay-section" style="display:none;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:10px;padding:12px;margin-bottom:12px;">
+        <div class="adm-form-2col" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;">
+          <div>
+            <label class="f-lbl" for="add-pay-amount">Fee Paid (INR) *</label>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <input id="add-pay-amount" class="f-ctrl" type="number" min="1" step="1" value="999" style="margin-bottom:0;" required>
+              <button type="button" class="btn btn-outline btn-sm" onclick="setDirectPayAmount(499)" title="Set ₹499">₹499</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="setDirectPayAmount(999)" title="Set ₹999">₹999</button>
+            </div>
+          </div>
+          <div>
+            <label class="f-lbl" for="add-pay-ref">GPay / Cash Reference (Optional)</label>
+            <input id="add-pay-ref" class="f-ctrl" type="text" placeholder="Optional UPI Ref / Receipt Note" style="margin-bottom:0;">
+          </div>
+        </div>
+        <div style="margin-top:8px;">
+          <label class="f-lbl" for="add-pay-note">Admin Remark / Group Note (Optional)</label>
+          <input id="add-pay-note" class="f-ctrl" type="text" placeholder="e.g. Advance payment for 6 Months / Paid at office desk" style="margin-bottom:0;">
+        </div>
+      </div>
+
       <div class="adm-form-2col" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;">
-        <div><label class="f-lbl" for="add-name">Full Name *</label><input id="add-name" class="f-ctrl" type="text" placeholder="Candidate Full Name" required></div>
-        <div><label class="f-lbl" for="add-email">Email Address *</label><input id="add-email" class="f-ctrl" type="email" placeholder="candidate@college.edu" required></div>
-        <div><label class="f-lbl" for="add-phone">Mobile Number (10 digits) *</label><input id="add-phone" class="f-ctrl" type="tel" placeholder="9876543210" required></div>
-        <div><label class="f-lbl" for="add-college">College / Institution</label><input id="add-college" class="f-ctrl" type="text" placeholder="College Name"></div>
+        <div><label class="f-lbl" for="add-name">Full Name *</label><input id="add-name" class="f-ctrl" type="text" value="${escHtml(s?.name || '')}" placeholder="Candidate Full Name" required></div>
+        <div><label class="f-lbl" id="add-email-lbl" for="add-email">Email Address *</label><input id="add-email" class="f-ctrl" type="email" value="${escHtml(s?.email || '')}" placeholder="candidate@college.edu" required></div>
+        <div><label class="f-lbl" for="add-phone">Mobile Number (10 digits) *</label><input id="add-phone" class="f-ctrl" type="tel" value="${escHtml(s?.phone || '')}" placeholder="9876543210" required></div>
+        <div><label class="f-lbl" for="add-college">College / Institution</label><input id="add-college" class="f-ctrl" type="text" value="${escHtml(s?.college || '')}" placeholder="College Name"></div>
         <div>
           <label class="f-lbl" for="add-dom-type">Category</label>
           <select id="add-dom-type" class="f-ctrl">
-            <option value="Technical">Technical</option>
-            <option value="Non-Technical">Non-Technical</option>
+            <option value="Technical"${s?.domainType !== 'Non-Technical' ? ' selected' : ''}>Technical</option>
+            <option value="Non-Technical"${s?.domainType === 'Non-Technical' ? ' selected' : ''}>Non-Technical</option>
           </select>
         </div>
         <div>
           <label class="f-lbl" for="add-dom-name">Cohort Track</label>
-          <input id="add-dom-name" class="f-ctrl" list="pgi-track-suggestions" type="text" value="Web Development &amp; Full Stack Development" required>
+          <input id="add-dom-name" class="f-ctrl" list="pgi-track-suggestions" type="text" value="${escHtml(s?.domainName || 'Web Development & Full Stack Development')}" required>
           <datalist id="pgi-track-suggestions">
             <option value="Web Development &amp; Full Stack Development"></option>
             <option value="App Development"></option>
@@ -1731,8 +1885,8 @@ function openAddStudentModal() {
         <div>
           <label class="f-lbl" for="add-mode">Mode</label>
           <select id="add-mode" class="f-ctrl">
-            <option value="Online">Online (30 Hours)</option>
-            <option value="Offline">Offline (30 Hours)</option>
+            <option value="Online"${String(s?.mode || '').toLowerCase() !== 'offline' ? ' selected' : ''}>Online (30 Hours)</option>
+            <option value="Offline"${String(s?.mode || '').toLowerCase() === 'offline' ? ' selected' : ''}>Offline (30 Hours)</option>
           </select>
         </div>
         <div>
@@ -1742,6 +1896,7 @@ function openAddStudentModal() {
             <option value="2 weeks">2 weeks</option>
             <option value="1 week">1 week</option>
             <option value="3 months">3 months</option>
+            <option value="6 months">6 months</option>
           </select>
         </div>
         <div><label class="f-lbl" for="add-batch">Batch</label><select id="add-batch" class="f-ctrl">${batchOptions}</select></div>
@@ -1749,13 +1904,17 @@ function openAddStudentModal() {
       </div>
       <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:8px;">
         <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
-        <button type="submit" class="btn btn-green">Register Candidate</button>
+        <button type="submit" id="btn-add-stu-submit" class="btn btn-green">Register Candidate</button>
       </div>
     </form>`);
+  toggleAddStudentPaymentMode(method);
 }
 
 async function submitNewStudent() {
+  const paymentMethod = $('add-pay-method')?.value || 'unpaid';
+  const existingId = ($('add-existing-id')?.value || '').trim();
   const payload = {
+    paymentMethod,
     fullName: ($('add-name')?.value || '').trim(),
     email: ($('add-email')?.value || '').trim(),
     phone: ($('add-phone')?.value || '').trim(),
@@ -1767,13 +1926,34 @@ async function submitNewStudent() {
     batchId: $('add-batch')?.value || null,
     mentorId: $('add-mentor')?.value || null
   };
+
+  if (paymentMethod === 'gpay' || paymentMethod === 'cash') {
+    payload.amountRupees = Number($('add-pay-amount')?.value || 999);
+    payload.paymentRef = ($('add-pay-ref')?.value || '').trim();
+    payload.adminNotes = ($('add-pay-note')?.value || '').trim();
+    payload.applicationId = ($('add-existing-app-id')?.value || '').trim() || undefined;
+    payload.applicationRecordId = ($('add-existing-app-rec-id')?.value || '').trim() || undefined;
+  }
+
+  const btn = $('btn-add-stu-submit');
+  if (btn) btn.disabled = true;
   try {
-    const res = await api('/api/admin/students', { method: 'POST', body: JSON.stringify(payload) });
-    showToast(`Registered ${payload.fullName} (${res.applicationId || 'Saved'}).`);
-    closeModal();
-    await loadStudents();
+    const endpoint = existingId && (paymentMethod === 'gpay' || paymentMethod === 'cash')
+      ? `/api/admin/students/${encodeURIComponent(existingId)}/record-payment`
+      : '/api/admin/students';
+    const res = await api(endpoint, { method: 'POST', body: JSON.stringify(payload) });
+    if (res.enrolled) {
+      showToast(`Enrolled ${res.name} (${res.studentId}) via ${res.paymentMethodLabel} ₹${res.amountRupees}.`);
+      await loadStudents();
+      showEnrolledCredentialsModal(res);
+    } else {
+      showToast(`Registered ${payload.fullName} (${res.applicationId || 'Saved'}).`);
+      closeModal();
+      await loadStudents();
+    }
   } catch (err) {
     showToast(err.message, true);
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -1943,6 +2123,15 @@ function openStudentModal(idx) {
       <div><strong>Payment Ref / Receipt:</strong><br>${escHtml(s.paymentRef || '—')} / ${escHtml(s.receiptNo || '—')}</div>
       <div><strong>Address:</strong><br>${escHtml(s.address || '—')}</div>
     </div>
+    ${!s.enrolled ? `
+      <div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:11px;padding:12px 14px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div>
+          <strong style="font-size:0.92rem;color:#166534;">Paid via GPay or Cash?</strong>
+          <div style="font-size:0.82rem;color:#334155;">Record their direct payment, assign a Student ID, and generate portal login keys immediately.</div>
+        </div>
+        <button type="button" class="btn btn-green btn-sm" onclick="openRecordPaymentModal(${idx})">Record GPay / Cash Payment</button>
+      </div>
+    ` : ''}
     ${s.whyHire && s.whyHire !== '—' ? `<div style="background:#F8FAFC;border:1px solid var(--adm-line);border-radius:10px;padding:10px 12px;margin-bottom:16px;font-size:0.9rem;"><strong>Statement of Purpose:</strong> ${escHtml(s.whyHire)}</div>` : ''}
 
     <form onsubmit="event.preventDefault(); submitStudentAssignment(${idx});">
@@ -6097,6 +6286,8 @@ function renderPaymentsTable() {
       <td><strong>${fmtRupees(p.amountRupees)}</strong></td>
       <td>
         ${pillBadge(p.status || 'created')}
+        ${String(p.orderId || '').startsWith('manual_gpay_') ? '<span class="pill green" style="margin-left:4px;">GPay Direct</span>' : ''}
+        ${String(p.orderId || '').startsWith('manual_cash_') ? '<span class="pill blue" style="margin-left:4px;">Cash</span>' : ''}
         ${p.isTest ? `<span class="pill blue" style="margin-left:4px;">Test &bull; ${escHtml(p.couponCode || 'PGITEST1')}</span>` : ''}
       </td>
       <td style="font-family:'JetBrains Mono',monospace;font-size:0.86rem;">

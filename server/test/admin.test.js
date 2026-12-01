@@ -689,3 +689,213 @@ test('question bank management: supports separate track categories (tech vs non-
     srv.close();
   }
 });
+
+test('POST /api/admin/students (GPay) and POST /api/admin/students/:id/record-payment (Cash) enroll students and prevent duplicates', async () => {
+  let stuSeq = 1060;
+  let recSeq = 1060;
+  const authUsers = [
+    {
+      id: 'existing-stu-1',
+      email: 'kavin@college.edu',
+      user_metadata: { application_id: 'PGI-W26-0410', dob: '2005-08-14', full_name: 'Kavin R' }
+    }
+  ];
+  const tables = {
+    profiles: [
+      { id: 'adm-1', role: 'admin' },
+      { id: 'existing-stu-1', full_name: 'Kavin R', phone: '9876501234', phone_norm: '9876501234', role: 'student', student_id: null }
+    ],
+    batches: [{ id: 'batch-w26', name: 'Winter Internship 2026', status: 'active' }],
+    courses: [
+      { id: 'crs-ai', title: 'Artificial Intelligence & Machine Learning', duration: '10 Days (30 Hours)' },
+      { id: 'crs-web', title: 'Web Development & Full Stack Development', duration: '10 Days (30 Hours)' }
+    ],
+    internship_applications: [
+      {
+        id: 'app-existing-1',
+        application_id: 'PGI-W26-0410',
+        full_name: 'Kavin R',
+        email: 'kavin@college.edu',
+        phone: '9876501234',
+        phone_norm: '9876501234',
+        dob: '2005-08-14',
+        college: 'PSG Tech',
+        domain_type: 'Technical',
+        domain_name: 'Web Development & Full Stack Development',
+        mode: 'Online',
+        status: 'submitted'
+      }
+    ],
+    scholarship_coupons: [
+      { id: 'cpn-kavin', user_id: 'existing-stu-1', student_email: 'kavin@college.edu', application_id: 'PGI-W26-0410', code: 'WIN-KAVIN1', status: 'active', times_used: 0 }
+    ],
+    payment_orders: [],
+    enrollments: [],
+    admin_audit_logs: []
+  };
+
+  const fakeDb = {
+    rpc: async fn => {
+      if (fn === 'next_student_id') return { data: `PGI-S26-${++stuSeq}`, error: null };
+      if (fn === 'next_receipt_no') return { data: `REC-PGI-W26-${++recSeq}`, error: null };
+      if (fn === 'next_pgi_application_id') return { data: 'PGI-W26-0499', error: null };
+      return { data: null, error: null };
+    },
+    auth: {
+      admin: {
+        listUsers: async () => ({ data: { users: authUsers }, error: null }),
+        getUserById: async id => ({ data: { user: authUsers.find(u => u.id === id) || null }, error: null }),
+        createUser: async payload => {
+          const u = { id: 'auth-new-' + (authUsers.length + 1), email: payload.email, password: payload.password, user_metadata: payload.user_metadata || {} };
+          authUsers.push(u);
+          return { data: { user: u }, error: null };
+        },
+        updateUserById: async (id, payload) => {
+          const u = authUsers.find(x => x.id === id);
+          if (u) {
+            if (payload.user_metadata) u.user_metadata = payload.user_metadata;
+            if (payload.password) u.password = payload.password;
+          }
+          return { data: { user: u }, error: null };
+        }
+      }
+    },
+    from(table) {
+      const filters = [];
+      let op = 'select';
+      let payload = null;
+      const match = r => filters.every(([k, v, kind]) => {
+        if (kind === 'eq') return String(r[k] ?? '') === String(v ?? '');
+        if (kind === 'ilike') return String(r[k] ?? '').toLowerCase() === String(v ?? '').toLowerCase();
+        return true;
+      });
+      const exec = () => {
+        const list = tables[table] || (tables[table] = []);
+        if (op === 'insert') {
+          const rows = Array.isArray(payload) ? payload : [payload];
+          const created = rows.map((r, i) => ({ id: r.id || `${table}-${list.length + i + 1}`, ...r }));
+          list.push(...created);
+          return { data: created, error: null };
+        }
+        if (op === 'upsert') {
+          const rows = Array.isArray(payload) ? payload : [payload];
+          const out = [];
+          for (const r of rows) {
+            const idx = list.findIndex(x => x.id === r.id);
+            if (idx >= 0) { list[idx] = { ...list[idx], ...r }; out.push(list[idx]); }
+            else { list.push(r); out.push(r); }
+          }
+          return { data: out, error: null };
+        }
+        if (op === 'update') {
+          const updated = [];
+          for (let i = 0; i < list.length; i++) {
+            if (match(list[i])) {
+              list[i] = { ...list[i], ...payload };
+              updated.push(list[i]);
+            }
+          }
+          return { data: updated, error: null };
+        }
+        return { data: list.filter(match), error: null };
+      };
+      const q = {
+        select() { return q; },
+        insert(p) { op = 'insert'; payload = p; return q; },
+        upsert(p) { op = 'upsert'; payload = p; return q; },
+        update(p) { op = 'update'; payload = p; return q; },
+        eq(k, v) { filters.push([k, v, 'eq']); return q; },
+        ilike(k, v) { filters.push([k, v, 'ilike']); return q; },
+        or() { return q; },
+        order() { return q; },
+        limit() { return q; },
+        single() { const r = exec(); return Promise.resolve({ data: r.data[0] || null, error: null }); },
+        maybeSingle() { const r = exec(); return Promise.resolve({ data: r.data[0] || null, error: null }); },
+        then(res, rej) { return Promise.resolve(exec()).then(res, rej); }
+      };
+      return q;
+    }
+  };
+
+  const app = express();
+  app.use(express.json());
+  const fail = (status, message) => Object.assign(new Error(message), { status });
+  const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+  const auth = (req, _res, next) => { req.user = { id: 'adm-1', email: 'admin@pgi.test' }; next(); };
+
+  mountAdmin({ app, db: fakeDb, auth, wrap, fail });
+  app.use((err, _req, res, _next) => res.status(err.status || 500).json({ error: err.message }));
+
+  const srv = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  try {
+    const base = `http://127.0.0.1:${srv.address().port}`;
+
+    // 1. Add new walk-in GPay student (no email provided)
+    const gpayRes = await fetch(`${base}/api/admin/students`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        paymentMethod: 'gpay',
+        fullName: 'Meenakshi S',
+        phone: '9876543210',
+        college: 'MIT Chennai',
+        domainName: 'AI & ML',
+        mode: 'Offline',
+        amountRupees: 999,
+        adminNotes: 'Paid via GPay at desk'
+      })
+    });
+    assert.equal(gpayRes.status, 200);
+    const gpayData = await gpayRes.json();
+    assert.equal(gpayData.ok, true);
+    assert.equal(gpayData.enrolled, true);
+    assert.equal(gpayData.paymentMethod, 'gpay');
+    assert.equal(gpayData.studentId, 'PGI-S26-1061');
+    assert.equal(gpayData.receiptNo, 'REC-PGI-W26-1061');
+    assert.equal(gpayData.domainName, 'Artificial Intelligence & Machine Learning');
+    assert.equal(gpayData.mode, 'Offline');
+    assert.ok(gpayData.secretKey.startsWith('PGI-'));
+    assert.equal(tables.payment_orders.length, 1);
+    assert.equal(tables.payment_orders[0].amount_paise, 99900);
+    assert.equal(tables.enrollments.length, 1);
+
+    // 2. Record Cash payment for existing unpaid applicant (Kavin R)
+    const cashRes = await fetch(`${base}/api/admin/students/existing-stu-1/record-payment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        paymentMethod: 'cash',
+        fullName: 'Kavin R',
+        email: 'kavin@college.edu',
+        phone: '9876501234',
+        amountRupees: 499,
+        applicationId: 'PGI-W26-0410'
+      })
+    });
+    assert.equal(cashRes.status, 200);
+    const cashData = await cashRes.json();
+    assert.equal(cashData.ok, true);
+    assert.equal(cashData.enrolled, true);
+    assert.equal(cashData.paymentMethod, 'cash');
+    assert.equal(cashData.studentId, 'PGI-S26-1062');
+    assert.equal(cashData.amountRupees, 499);
+    assert.equal(tables.scholarship_coupons[0].status, 'redeemed');
+    assert.equal(tables.internship_applications[0].status, 'enrolled');
+    assert.equal(authUsers[0].password, undefined, 'DOB password must not be overwritten');
+
+    // 3. Re-recording payment for already-enrolled student returns 409
+    const dupRes = await fetch(`${base}/api/admin/students/existing-stu-1/record-payment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        paymentMethod: 'gpay',
+        fullName: 'Kavin R',
+        phone: '9876501234',
+        amountRupees: 999
+      })
+    });
+    assert.equal(dupRes.status, 409);
+  } finally {
+    srv.close();
+  }
+});
