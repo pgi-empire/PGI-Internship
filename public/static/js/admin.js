@@ -1865,22 +1865,27 @@ function openAddStudentModal(defaultMethod = 'unpaid', existingStudent = null) {
         </div>
         <div>
           <label class="f-lbl" for="add-dom-name">Cohort Track</label>
-          <input id="add-dom-name" class="f-ctrl" list="pgi-track-suggestions" type="text" value="${escHtml(s?.domainName || 'Web Development & Full Stack Development')}" required>
-          <datalist id="pgi-track-suggestions">
-            <option value="Web Development &amp; Full Stack Development"></option>
-            <option value="App Development"></option>
-            <option value="Python Programming"></option>
-            <option value="Artificial Intelligence &amp; Machine Learning"></option>
-            <option value="Data Science &amp; Analytics"></option>
-            <option value="UI/UX Design"></option>
-            <option value="IoT &amp; Embedded Systems"></option>
-            <option value="Human Resource Management"></option>
-            <option value="Marketing"></option>
-            <option value="Finance &amp; Accounting"></option>
-            <option value="Digital Marketing"></option>
-            <option value="Business Development"></option>
-            <option value="Sales"></option>
-          </datalist>
+          <select id="add-dom-name" class="f-ctrl" required>
+            ${[
+              { group: 'Technical Tracks', items: [
+                'Web Development & Full Stack Development',
+                'App Development',
+                'Python Programming',
+                'Artificial Intelligence & Machine Learning',
+                'Data Science & Analytics',
+                'UI/UX Design',
+                'IoT & Embedded Systems'
+              ]},
+              { group: 'Non-Technical Tracks', items: [
+                'Human Resource Management',
+                'Marketing',
+                'Finance & Accounting',
+                'Digital Marketing',
+                'Business Development',
+                'Sales'
+              ]}
+            ].map(g => `<optgroup label="${g.group}">${g.items.map(t => `<option value="${escHtml(t)}"${(s?.domainName || 'Web Development & Full Stack Development') === t ? ' selected' : ''}>${escHtml(t)}</option>`).join('')}</optgroup>`).join('')}
+          </select>
         </div>
         <div>
           <label class="f-lbl" for="add-mode">Mode</label>
