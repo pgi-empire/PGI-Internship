@@ -730,10 +730,13 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
       .reduce((acc, r) => acc + Number(r.hours_logged || 0), 0);
     const totalMarked = presentDays + absentDays;
     const attendancePct = totalMarked ? Math.round((presentDays / totalMarked) * 100) : 0;
+    const todayIst = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const todayRow = attRecords.find(r => String(r.date || '').slice(0, 10) === todayIst) || null;
 
     return {
       u, profile, enrollment, appRecord: effectiveApp, batch, assignedMentor, attempt, cert,
-      studentId, mode, modeInfo, paidTrack, attRecords, presentDays, absentDays, completedHours, attendancePct
+      studentId, mode, modeInfo, paidTrack, attRecords, presentDays, absentDays, completedHours, attendancePct,
+      todayIst, todayRow
     };
   }
 
@@ -831,9 +834,110 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
         projectStatus: projectStatusLabel,
         certificateIssued: Boolean(cert),
         certificateStatus: cert ? 'Issued' : (completedHours >= 30 && (attendancePct ?? 0) >= 75 ? 'Awaiting Admin Approval' : 'In Progress (Starts Dec 5)'),
-        certificateId: cert?.certificate_id || null
+        certificateId: cert?.certificate_id || null,
+        todayAttendance: {
+          date: ctx.todayIst,
+          checkedIn: Boolean(ctx.todayRow?.check_in && !ctx.todayRow?.check_out),
+          checkInAt: ctx.todayRow?.check_in || null,
+          checkOutAt: ctx.todayRow?.check_out || null,
+          hoursLoggedToday: Number(ctx.todayRow?.hours_logged || 0),
+          dailyCapHours: 3.0,
+          completedToday: Number(ctx.todayRow?.hours_logged || 0) >= 3.0
+        }
       },
       notifications: notificationsList
+    });
+  }));
+
+  // ===================================================================
+  // DAILY CHECK-IN / CHECK-OUT (Max 3.0 Hours / Day toward Certificate)
+  // ===================================================================
+  app.post('/api/student/attendance/check-in', auth, portalAuth, wrap(async (req, res) => {
+    const ctx = await loadStudentContext(req);
+    const { studentId, u, mode, todayIst, todayRow, attRecords } = ctx;
+    if (!studentId || studentId === '—') {
+      throw fail(400, 'Student ID not provisioned yet.');
+    }
+    if (todayRow?.check_in && !todayRow?.check_out) {
+      throw fail(409, 'You are already checked in for today.');
+    }
+    const existingHours = Number(todayRow?.hours_logged || 0);
+    if (existingHours >= 3.0) {
+      throw fail(409, 'Daily 3.0-hour attendance limit already completed for today.');
+    }
+
+    const nowIso = new Date().toISOString();
+    if (todayRow?.id) {
+      const { error } = await db.from('student_attendance')
+        .update({ check_in: nowIso, check_out: null, status: 'present', verification_method: 'portal_checkin' })
+        .eq('id', todayRow.id);
+      if (error) throw fail(500, error.message);
+    } else {
+      const { error } = await db.from('student_attendance').insert({
+        student_id: studentId,
+        user_id: u,
+        date: todayIst,
+        day_number: attRecords.length + 1,
+        session_title: 'Daily Cohort Session',
+        mode: mode === 'Offline' ? 'Offline' : 'Online',
+        status: 'present',
+        hours_logged: 0.0,
+        check_in: nowIso,
+        verification_method: 'portal_checkin',
+        remarks: 'Checked in via Student Portal'
+      });
+      if (error) throw fail(500, error.message);
+    }
+
+    res.json({
+      ok: true,
+      date: todayIst,
+      checkInAt: nowIso,
+      hoursLoggedToday: existingHours,
+      dailyCapHours: 3.0
+    });
+  }));
+
+  app.post('/api/student/attendance/check-out', auth, portalAuth, wrap(async (req, res) => {
+    const ctx = await loadStudentContext(req);
+    const { studentId, todayIst, todayRow, completedHours } = ctx;
+    if (!studentId || studentId === '—') {
+      throw fail(400, 'Student ID not provisioned yet.');
+    }
+    if (!todayRow?.check_in || todayRow?.check_out) {
+      throw fail(400, 'No active check-in found for today. Please check in first.');
+    }
+
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const checkInMs = new Date(todayRow.check_in).getTime();
+    const elapsedHours = Math.max(0, (nowMs - checkInMs) / 3600000);
+    const prevHours = Number(todayRow.hours_logged || 0);
+    const updatedTodayHours = Math.min(3.0, Math.round((prevHours + elapsedHours) * 10) / 10);
+    const addedHours = Math.max(0, Math.round((updatedTodayHours - prevHours) * 10) / 10);
+
+    const { error } = await db.from('student_attendance')
+      .update({
+        check_out: nowIso,
+        hours_logged: updatedTodayHours,
+        status: 'present',
+        remarks: updatedTodayHours >= 3.0
+          ? 'Completed 3.0h daily session via Student Portal'
+          : 'Checked out via Student Portal'
+      })
+      .eq('id', todayRow.id);
+    if (error) throw fail(500, error.message);
+
+    const totalCompletedHours = Math.min(30, Math.round((completedHours + addedHours) * 10) / 10);
+    res.json({
+      ok: true,
+      date: todayIst,
+      checkInAt: todayRow.check_in,
+      checkOutAt: nowIso,
+      addedHours,
+      hoursLoggedToday: updatedTodayHours,
+      dailyCapHours: 3.0,
+      totalCompletedHours
     });
   }));
 

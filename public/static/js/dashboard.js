@@ -253,6 +253,102 @@ function renderStudentInfo(s, t) {
     suppEnroll.className = `asg-state-badge ${t.enrollmentId ? 'submitted' : 'pending'}`;
   }
   setText('ov-console-id', `$ pgi-verify --student ${sid} --track "${track}"`);
+  renderAttendanceCheckinCard(t.todayAttendance);
+}
+
+let checkinTimerInterval = null;
+
+function renderAttendanceCheckinCard(attToday) {
+  if (checkinTimerInterval) {
+    clearInterval(checkinTimerInterval);
+    checkinTimerInterval = null;
+  }
+  const pill = document.getElementById('checkin-status-pill');
+  const timerEl = document.getElementById('checkin-timer');
+  const dateLbl = document.getElementById('checkin-date-lbl');
+  const btnIn = document.getElementById('btn-portal-checkin');
+  const btnOut = document.getElementById('btn-portal-checkout');
+  if (!pill || !timerEl || !btnIn || !btnOut) return;
+
+  const data = attToday || { hoursLoggedToday: 0, dailyCapHours: 3.0, checkedIn: false, completedToday: false };
+  const hoursToday = Number(data.hoursLoggedToday || 0);
+  if (dateLbl && data.date) dateLbl.textContent = `Today (${data.date})`;
+
+  if (data.completedToday || hoursToday >= 3.0) {
+    pill.textContent = '3.0 / 3.0 hrs Completed';
+    pill.style.background = '#DCFCE7';
+    pill.style.color = '#166534';
+    timerEl.textContent = '3.0 / 3.0 hrs';
+    btnIn.classList.add('hidden');
+    btnOut.classList.add('hidden');
+    return;
+  }
+
+  if (data.checkedIn && data.checkInAt) {
+    pill.textContent = 'Session Active';
+    pill.style.background = '#DBEAFE';
+    pill.style.color = '#1D4ED8';
+    btnIn.classList.add('hidden');
+    btnOut.classList.remove('hidden');
+
+    const startMs = new Date(data.checkInAt).getTime();
+    const updateClock = () => {
+      const elapsedSec = Math.max(0, Math.floor((Date.now() - startMs) / 1000));
+      const h = String(Math.floor(elapsedSec / 3600)).padStart(2, '0');
+      const m = String(Math.floor((elapsedSec % 3600) / 60)).padStart(2, '0');
+      const s = String(elapsedSec % 60).padStart(2, '0');
+      timerEl.textContent = `${h}:${m}:${s}`;
+    };
+    updateClock();
+    checkinTimerInterval = setInterval(updateClock, 1000);
+    return;
+  }
+
+  pill.textContent = hoursToday > 0 ? `${hoursToday.toFixed(1)} hrs Logged` : 'Not Checked In';
+  pill.style.background = hoursToday > 0 ? '#FEF9C3' : '#F1F5F9';
+  pill.style.color = hoursToday > 0 ? '#854D0E' : '#475569';
+  timerEl.textContent = `${hoursToday.toFixed(1)} / 3.0 hrs`;
+  btnIn.classList.remove('hidden');
+  btnIn.disabled = false;
+  btnOut.classList.add('hidden');
+}
+
+async function doPortalCheckIn() {
+  const btn = document.getElementById('btn-portal-checkin');
+  if (btn) btn.disabled = true;
+  setMsg('checkin-msg', 'Checking in...', true);
+  try {
+    const res = await fetch('/api/student/attendance/check-in', {
+      method: 'POST',
+      headers: getHeaders()
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Check-in failed');
+    setMsg('checkin-msg', 'Checked in! Remember to click Check Out when you finish (max 3.0 hrs/day).', true);
+    await initDashboard();
+  } catch (err) {
+    setMsg('checkin-msg', err.message || 'Check-in failed');
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function doPortalCheckOut() {
+  const btn = document.getElementById('btn-portal-checkout');
+  if (btn) btn.disabled = true;
+  setMsg('checkin-msg', 'Recording check-out hours...', true);
+  try {
+    const res = await fetch('/api/student/attendance/check-out', {
+      method: 'POST',
+      headers: getHeaders()
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Check-out failed');
+    setMsg('checkin-msg', `Checked out! Today's total: ${Number(data.hoursLoggedToday || 0).toFixed(1)} / 3.0 hrs (Certificate progress updated).`, true);
+    await initDashboard();
+  } catch (err) {
+    setMsg('checkin-msg', err.message || 'Check-out failed');
+    if (btn) btn.disabled = false;
+  }
 }
 
 function copyFellowId() {

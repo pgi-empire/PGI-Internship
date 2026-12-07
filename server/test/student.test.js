@@ -443,3 +443,110 @@ test('non-tech 25-MCQ question bank structure, category routing, and shuffling r
     appRecord: { domain_type: 'Technical', domain_name: 'Web Development' }
   }).title, 'Marketing');
 });
+
+test('daily attendance check-in and check-out caps hours at 3.0h/day and updates certificate progress', async () => {
+  const uid = 'stu-checkin-1';
+  const sid = 'PGI-S26-3001';
+  const tables = {
+    profiles: [{ id: uid, full_name: 'Ananya R', student_id: sid, mode: 'Online' }],
+    enrollments: [{
+      id: 'enr-ci-1', user_id: uid, student_id: sid, status: 'active', mode: 'Online',
+      amount_paise: 99900, receipt_no: 'REC-PGI-W26-3001',
+      courses: { id: 'crs-web', title: 'Web Development & Full Stack Development', duration: '30 Hours' }
+    }],
+    internship_applications: [{ email: 'ananya@example.com', application_id: 'PGI-W26-3001', mode: 'Online', domain_name: 'Web Development & Full Stack Development' }],
+    student_attendance: [],
+    batches: [{ id: 'b-1', name: 'Winter Internship 2026', status: 'active' }]
+  };
+
+  const fakeDb = {
+    auth: { admin: { getUserById: async () => ({ data: { user: { id: uid, email: 'ananya@example.com', user_metadata: { student_id: sid } } }, error: null }) } },
+    from(table) {
+      const filters = [];
+      let op = 'select';
+      let payload = null;
+      const match = r => filters.every(([k, v, kind]) => kind === 'eq' ? String(r[k] ?? '') === String(v ?? '') : true);
+      const exec = () => {
+        const list = tables[table] || (tables[table] = []);
+        if (op === 'insert') {
+          const rows = Array.isArray(payload) ? payload : [payload];
+          const created = rows.map((r, i) => ({ id: `${table}-${list.length + i + 1}`, ...r }));
+          list.push(...created);
+          return { data: created, error: null };
+        }
+        if (op === 'update') {
+          const updated = [];
+          for (let i = 0; i < list.length; i++) {
+            if (match(list[i])) {
+              list[i] = { ...list[i], ...payload };
+              updated.push(list[i]);
+            }
+          }
+          return { data: updated, error: null };
+        }
+        return { data: list.filter(match), error: null };
+      };
+      const q = {
+        select() { return q; },
+        insert(p) { op = 'insert'; payload = p; return q; },
+        update(p) { op = 'update'; payload = p; return q; },
+        eq(k, v) { filters.push([k, v, 'eq']); return q; },
+        neq() { return q; },
+        order() { return q; },
+        limit() { return q; },
+        single() { const r = exec(); return Promise.resolve({ data: r.data[0] || null, error: null }); },
+        maybeSingle() { const r = exec(); return Promise.resolve({ data: r.data[0] || null, error: null }); },
+        then(res, rej) { return Promise.resolve(exec()).then(res, rej); }
+      };
+      return q;
+    }
+  };
+
+  const app = express();
+  app.use(express.json());
+  const fail = (status, message) => Object.assign(new Error(message), { status });
+  const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+  const auth = (req, _res, next) => {
+    req.user = { id: uid, email: 'ananya@example.com', user_metadata: { student_id: sid } };
+    next();
+  };
+
+  registerStudentRoutes(app, { db: fakeDb, auth, wrap, fail });
+  app.use((err, _req, res, _next) => res.status(err.status || 500).json({ error: err.message }));
+
+  const srv = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  try {
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    const hdrs = { 'Content-Type': 'application/json', 'x-portal-session': signPortalSession(uid, sid) };
+
+    // 1. Check In
+    const inRes = await fetch(`${base}/api/student/attendance/check-in`, { method: 'POST', headers: hdrs });
+    assert.equal(inRes.status, 200);
+    const inData = await inRes.json();
+    assert.equal(inData.ok, true);
+    assert.equal(inData.dailyCapHours, 3.0);
+    assert.equal(tables.student_attendance.length, 1);
+
+    // Simulate 5 hours elapsed since check-in -> check-out must cap at 3.0h
+    tables.student_attendance[0].check_in = new Date(Date.now() - 5 * 3600000).toISOString();
+
+    const outRes = await fetch(`${base}/api/student/attendance/check-out`, { method: 'POST', headers: hdrs });
+    assert.equal(outRes.status, 200);
+    const outData = await outRes.json();
+    assert.equal(outData.ok, true);
+    assert.equal(outData.hoursLoggedToday, 3.0);
+    assert.equal(outData.totalCompletedHours, 3.0);
+
+    // 2. Dashboard reflects 3.0h completedToday
+    const dash = await (await fetch(`${base}/api/student/dashboard`, { headers: hdrs })).json();
+    assert.equal(dash.telemetry.completedHours, 3);
+    assert.equal(dash.telemetry.todayAttendance.completedToday, true);
+    assert.equal(dash.telemetry.todayAttendance.hoursLoggedToday, 3);
+
+    // 3. Another check-in on same day after 3.0h is blocked (409)
+    const dupIn = await fetch(`${base}/api/student/attendance/check-in`, { method: 'POST', headers: hdrs });
+    assert.equal(dupIn.status, 409);
+  } finally {
+    await new Promise(resolve => srv.close(resolve));
+  }
+});
