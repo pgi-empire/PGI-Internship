@@ -744,6 +744,7 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
   // 5. STUDENT DASHBOARD TELEMETRY (Authoritative DB Data Only)
   // ===================================================================
   app.get('/api/student/dashboard', auth, portalAuth, wrap(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     const ctx = await loadStudentContext(req);
     const {
       u, profile, enrollment, appRecord, batch, assignedMentor, attempt, cert,

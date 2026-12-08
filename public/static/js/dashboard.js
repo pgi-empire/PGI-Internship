@@ -105,7 +105,7 @@ async function initDashboard() {
   }
 
   try {
-    const res = await fetch('/api/student/dashboard', { headers: getHeaders() });
+    const res = await fetch('/api/student/dashboard', { headers: getHeaders(), cache: 'no-store' });
     if (!res.ok) {
       if (res.status === 401 || res.status === 403) return logoutStudent();
       throw new Error('Failed to load dashboard data');
@@ -291,7 +291,7 @@ function renderAttendanceCheckinCard(attToday) {
     btnIn.classList.add('hidden');
     btnOut.classList.remove('hidden');
 
-    const startMs = new Date(data.checkInAt).getTime();
+    const startMs = Math.min(new Date(data.checkInAt).getTime(), Date.now());
     const updateClock = () => {
       const elapsedSec = Math.max(0, Math.floor((Date.now() - startMs) / 1000));
       const h = String(Math.floor(elapsedSec / 3600)).padStart(2, '0');
@@ -324,6 +324,14 @@ async function doPortalCheckIn() {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Check-in failed');
+    renderAttendanceCheckinCard({
+      date: data.date,
+      checkedIn: true,
+      checkInAt: data.checkInAt || new Date().toISOString(),
+      hoursLoggedToday: data.hoursLoggedToday || 0,
+      dailyCapHours: data.dailyCapHours || 3.0,
+      completedToday: false
+    });
     setMsg('checkin-msg', 'Checked in! Remember to click Check Out when you finish (max 3.0 hrs/day).', true);
     await initDashboard();
   } catch (err) {
