@@ -2395,12 +2395,27 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
 
   A('get', '/attendance', async (req, res) => {
     const sid = String(req.query?.studentId || '').trim();
+    const dateFilter = String(req.query?.date || '').trim();
     try {
-      let q = db.from('student_attendance').select('*').order('date', { ascending: false }).limit(500);
+      let q = db.from('student_attendance').select('*').order('date', { ascending: false }).limit(1000);
       if (sid) q = q.eq('student_id', sid);
-      const { data, error } = await q;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(dateFilter)) q = q.eq('date', dateFilter);
+      const [{ data, error }, { ps, em }] = await Promise.all([
+        q,
+        people().catch(() => ({ ps: [], em: {} }))
+      ]);
       if (error) throw error;
-      return res.json(data || []);
+      const byUid = Object.fromEntries((ps || []).map(p => [p.id, p]));
+      const bySid = Object.fromEntries((ps || []).filter(p => p.student_id).map(p => [String(p.student_id).toUpperCase(), p]));
+      const enriched = (data || []).map(r => {
+        const prof = (r.user_id && byUid[r.user_id]) || (r.student_id && bySid[String(r.student_id).toUpperCase()]) || null;
+        return {
+          ...r,
+          studentName: prof?.full_name || r.student_id || 'Student',
+          email: (prof?.id && em[prof.id]) || (r.user_id && em[r.user_id]) || ''
+        };
+      });
+      return res.json(enriched);
     } catch {
       return res.json([]);
     }
