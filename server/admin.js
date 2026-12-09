@@ -469,6 +469,7 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
         applicationRecordId: appRec.id,
         applicationId: appRec.application_id,
         studentId: sid,
+        portalAccessKey: meta.portal_access_key || null,
         name: appRec.full_name || prof?.full_name || 'Candidate',
         email,
         phone: appRec.phone || appRec.mobile || prof?.phone || '',

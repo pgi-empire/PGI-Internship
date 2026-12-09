@@ -1136,6 +1136,7 @@ function renderStudentsTable() {
         <td>
           <span class="adm-uid-chip">${escHtml(uidLabel)}</span>
           ${s.studentId && s.studentId !== uidLabel ? `<div style="font-family:'JetBrains Mono',monospace;font-size:0.78rem;color:var(--adm-green);font-weight:700;margin-top:4px;">${escHtml(s.studentId)}</div>` : ''}
+          ${s.enrolled && s.portalAccessKey ? `<div style="margin-top:4px;"><button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;font-size:0.72rem;" onclick="copyStudentCredentials(${idx})" title="Copy Student ID &amp; Secret Key">Copy ID &amp; Key</button></div>` : ''}
           ${s.appliedAt ? `<div style="font-size:0.75rem;color:var(--adm-muted);margin-top:3px;" title="Registration Date">${escHtml(formatAppDate(s.appliedAt))}</div>` : ''}
         </td>
         <td>
@@ -1784,6 +1785,24 @@ function showEnrolledCredentialsModal(res) {
   `);
 }
 
+function copyStudentCredentials(idx) {
+  const s = cacheStudents[idx];
+  if (!s) return;
+  const sid = s.studentId || s.applicationId || '';
+  const key = s.portalAccessKey || 'Not provisioned';
+  const url = `https://internship.plantgreeninertia.com/student-login.html?uid=${encodeURIComponent(sid)}`;
+  const text = [
+    `Student Portal Login (${s.name})`,
+    `URL: ${url}`,
+    `Private Key (Student ID): ${sid}`,
+    `Secret Key: ${key}`
+  ].join('\n');
+  navigator.clipboard?.writeText(text).then(
+    () => showToast(`Copied ID (${sid}) & Secret Key for ${s.name}!`),
+    () => showToast(`ID: ${sid} | Key: ${key}`, true)
+  );
+}
+
 function copyEnrolledWhatsAppMsg() {
   const txt = window.__lastEnrolledWaText || '';
   if (!txt) return;
@@ -2129,6 +2148,17 @@ function openStudentModal(idx) {
       <div><strong>Payment Ref / Receipt:</strong><br>${escHtml(s.paymentRef || '—')} / ${escHtml(s.receiptNo || '—')}</div>
       <div><strong>Address:</strong><br>${escHtml(s.address || '—')}</div>
     </div>
+    ${s.enrolled ? `
+      <div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:11px;padding:12px 14px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div>
+          <div style="font-size:0.76rem;font-weight:800;text-transform:uppercase;color:#166534;margin-bottom:4px;">Student Portal Login Credentials</div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:0.86rem;color:#0F172A;">
+            <strong>ID:</strong> ${escHtml(s.studentId || '—')} &nbsp;|&nbsp; <strong>Key:</strong> ${escHtml(s.portalAccessKey || 'Not provisioned')}
+          </div>
+        </div>
+        <button type="button" class="btn btn-green btn-sm" onclick="copyStudentCredentials(${idx})">Copy ID &amp; Key</button>
+      </div>
+    ` : ''}
     ${!s.enrolled ? `
       <div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:11px;padding:12px 14px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
         <div>
