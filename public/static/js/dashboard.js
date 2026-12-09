@@ -129,6 +129,7 @@ async function initDashboard() {
 
     loadSyllabusTrack(initialTrack);
     loadNotifications();
+    maybeShowWhatsAppGroupModal();
   } catch (err) {
     console.error('[Dashboard Boot Error]', err);
     const h = document.getElementById('welcome-heading');
@@ -136,6 +137,20 @@ async function initDashboard() {
     if (h) h.textContent = 'Unable to Load Portal Data';
     if (sub) sub.textContent = err.message || 'Please sign in again.';
   }
+}
+
+function maybeShowWhatsAppGroupModal() {
+  try {
+    if (sessionStorage.getItem('pgi_wa_popup_seen') === '1') return;
+    sessionStorage.setItem('pgi_wa_popup_seen', '1');
+  } catch {}
+  const modal = document.getElementById('wa-group-modal');
+  if (modal) modal.classList.remove('hidden');
+}
+
+function closeWhatsAppGroupModal() {
+  const modal = document.getElementById('wa-group-modal');
+  if (modal) modal.classList.add('hidden');
 }
 
 function initialsOf(name) {
