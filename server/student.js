@@ -1429,5 +1429,48 @@ export function registerStudentRoutes(app, { db, auth, wrap, fail, localApplicat
     });
   }));
 
+  app.post('/api/student/feedback', auth, portalAuth, wrap(async (req, res) => {
+    const rating = Number(req.body?.rating);
+    const message = String(req.body?.message || '').trim().slice(0, 1000);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      throw fail(400, 'Please select a star rating between 1 and 5.');
+    }
+    if (message.length < 3) {
+      throw fail(400, 'Please enter your feedback message.');
+    }
+
+    const ctx = await loadStudentContext(req);
+    const { studentId, profile, appRecord, paidTrack, mode } = ctx;
+    const name = profile?.full_name || appRecord?.full_name || req.user.user_metadata?.full_name || 'Student';
+    const phone = profile?.phone || appRecord?.phone || appRecord?.mobile || req.user.user_metadata?.phone || '';
+    const submittedAt = new Date().toISOString();
+    const details = {
+      studentId,
+      name,
+      email: req.user.email || '',
+      phone,
+      domainName: paidTrack.title,
+      mode,
+      rating,
+      message,
+      submittedAt
+    };
+
+    try {
+      await db.from('admin_audit_logs').insert({
+        id: crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2),
+        admin_id: req.user.id,
+        admin_email: req.user.email || '',
+        action: 'STUDENT_FEEDBACK',
+        target_type: 'student',
+        target_id: String(studentId || req.user.id),
+        details,
+        created_at: submittedAt
+      });
+    } catch {}
+
+    res.json({ ok: true, feedback: details });
+  }));
+
   registerMessagesRoutes(app, { db, auth, wrap, fail, portalAuth, loadStudentContext });
 }

@@ -2394,6 +2394,36 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
     })));
   });
 
+  A('get', '/feedback', async (_req, res) => {
+    try {
+      const { data, error } = await db
+        .from('admin_audit_logs')
+        .select('*')
+        .eq('action', 'STUDENT_FEEDBACK')
+        .order('created_at', { ascending: false })
+        .limit(500);
+      if (error) throw error;
+      const list = (data || []).map(r => {
+        const d = r.details || {};
+        return {
+          id: r.id,
+          studentId: d.studentId || r.target_id || '—',
+          name: d.name || 'Student',
+          email: d.email || r.admin_email || '',
+          phone: d.phone || '—',
+          domainName: d.domainName || '—',
+          mode: d.mode || 'Online',
+          rating: Number(d.rating || 5),
+          message: d.message || '',
+          createdAt: d.submittedAt || r.created_at
+        };
+      });
+      return res.json(list);
+    } catch {
+      return res.json([]);
+    }
+  });
+
   A('get', '/attendance', async (req, res) => {
     const sid = String(req.query?.studentId || '').trim();
     const dateFilter = String(req.query?.date || '').trim();

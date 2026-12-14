@@ -153,6 +153,61 @@ function closeWhatsAppGroupModal() {
   if (modal) modal.classList.add('hidden');
 }
 
+let selectedFeedbackRating = 0;
+
+function openFeedbackModal() {
+  const modal = document.getElementById('student-feedback-modal');
+  if (modal) modal.classList.remove('hidden');
+  setMsg('fb-msg', '');
+}
+
+function closeFeedbackModal() {
+  const modal = document.getElementById('student-feedback-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function setFeedbackRating(stars) {
+  selectedFeedbackRating = Number(stars) || 0;
+  document.querySelectorAll('.fb-star-btn').forEach(btn => {
+    const val = Number(btn.getAttribute('data-star'));
+    btn.style.color = val <= selectedFeedbackRating ? '#FACC15' : '#CBD5E1';
+  });
+  const lbl = document.getElementById('fb-rating-label');
+  const labels = ['', 'Poor', 'Fair', 'Good', 'Very Good', 'Excellent'];
+  if (lbl) lbl.textContent = selectedFeedbackRating ? `${selectedFeedbackRating}/5 (${labels[selectedFeedbackRating]})` : 'Select rating';
+}
+
+async function submitStudentFeedback() {
+  if (selectedFeedbackRating < 1 || selectedFeedbackRating > 5) {
+    return setMsg('fb-msg', 'Please select a star rating (1 to 5).');
+  }
+  const message = (document.getElementById('fb-message')?.value || '').trim();
+  if (message.length < 3) {
+    return setMsg('fb-msg', 'Please enter your feedback message.');
+  }
+  const btn = document.getElementById('btn-fb-submit');
+  if (btn) btn.disabled = true;
+  setMsg('fb-msg', 'Submitting feedback...', true);
+  try {
+    const res = await fetch('/api/student/feedback', {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify({ rating: selectedFeedbackRating, message })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Could not submit feedback');
+    setMsg('fb-msg', 'Thank you! Your feedback has been submitted.', true);
+    const ta = document.getElementById('fb-message');
+    if (ta) ta.value = '';
+    setFeedbackRating(0);
+    setTimeout(() => closeFeedbackModal(), 1100);
+  } catch (err) {
+    setMsg('fb-msg', err.message || 'Submission failed');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 function initialsOf(name) {
   return String(name || '')
     .trim()

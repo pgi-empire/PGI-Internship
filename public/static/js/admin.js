@@ -71,6 +71,7 @@ const TAB_ALIAS = {
   chat:          { tab: 'messages' },
   community:     { tab: 'messages',    sub: 'community' },
   direct:        { tab: 'messages',    sub: 'direct' },
+  feedback:      { tab: 'feedback' },
   settings:      { tab: 'settings' },
   exam:          { tab: 'settings',    sub: 'exam' },
   finance:       { tab: 'settings',    sub: 'payments' },
@@ -451,6 +452,7 @@ async function showTab(rawTab, explicitSubTab) {
     else if (tab === 'batches') await loadBatchesView();
     else if (tab === 'mentors') await loadMentorsView();
     else if (tab === 'messages') await loadMessagesView();
+    else if (tab === 'feedback') await loadFeedbackView();
     else if (tab === 'settings') await loadSettingsView();
   } catch (err) {
     $('admin-view').innerHTML = `
@@ -6861,6 +6863,111 @@ function renderAttendanceReviewTable() {
           ${pillBadge(r.status || 'present')}
           <div style="font-size:0.78rem;color:var(--adm-muted);margin-top:4px;">${escHtml(srcLabel)}</div>
         </td>
+      </tr>`;
+  }).join('');
+}
+
+let cacheStudentFeedbacks = [];
+
+async function loadFeedbackView() {
+  const list = await api('/api/admin/feedback').catch(() => []);
+  cacheStudentFeedbacks = Array.isArray(list) ? list : [];
+
+  const total = cacheStudentFeedbacks.length;
+  const avg = total
+    ? (cacheStudentFeedbacks.reduce((s, r) => s + Number(r.rating || 0), 0) / total).toFixed(1)
+    : '0.0';
+  const fiveStars = cacheStudentFeedbacks.filter(r => Number(r.rating) === 5).length;
+
+  $('admin-view').innerHTML = `
+    <div class="adm-stu-hero">
+      <div>
+        <div>
+          <span class="adm-hero-pill">STUDENT REVIEWS</span>
+          <span class="adm-sync-note">&bull; Live Portal Feedback</span>
+        </div>
+        <h2>Student Feedback &amp; Star Ratings</h2>
+        <p>Reviews submitted from the Student Portal floating feedback button.</p>
+      </div>
+      <div class="adm-hero-actions">
+        <button type="button" class="btn btn-outline btn-sm" onclick="loadFeedbackView()">Refresh Feedback</button>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      ${kpiCard('TOTAL FEEDBACKS', String(total), 'Submitted by students', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>', 'blue')}
+      ${kpiCard('AVERAGE RATING', `${avg} / 5`, 'Across all student reviews', '<svg width="16" height="16" viewBox="0 0 24 24" fill="#FACC15" stroke="#FACC15" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>', 'green')}
+      ${kpiCard('5-STAR REVIEWS', String(fiveStars), 'Top rated experiences', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>', 'green')}
+    </div>
+
+    <div class="filter-bar">
+      <input id="f-fb-q" class="f-ctrl" type="search" placeholder="Search student name, domain, mobile number, or review..." oninput="renderFeedbackTable()">
+      <select id="f-fb-rating" class="f-ctrl" onchange="renderFeedbackTable()">
+        <option value="">All Star Ratings</option>
+        <option value="5">5 Stars</option>
+        <option value="4">4 Stars</option>
+        <option value="3">3 Stars</option>
+        <option value="2">2 Stars</option>
+        <option value="1">1 Star</option>
+      </select>
+    </div>
+
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Student Name &amp; ID</th>
+            <th>Domain</th>
+            <th>Mobile Number</th>
+            <th>Star Rating</th>
+            <th>Feedback</th>
+            <th>Submitted</th>
+          </tr>
+        </thead>
+        <tbody id="fb-tbody"></tbody>
+      </table>
+    </div>`;
+
+  renderFeedbackTable();
+}
+
+function renderFeedbackTable() {
+  const tbody = $('fb-tbody');
+  if (!tbody) return;
+  const q = ($('f-fb-q')?.value || '').trim().toLowerCase();
+  const ratingFilter = $('f-fb-rating')?.value || '';
+
+  const rows = cacheStudentFeedbacks.filter(r => {
+    if (ratingFilter && String(r.rating) !== ratingFilter) return false;
+    if (q) {
+      const hay = [r.name, r.studentId, r.domainName, r.phone, r.message].filter(Boolean).join(' ').toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (!rows.length) {
+    tbody.innerHTML = emptyTableRow(6, 'No student feedback submitted yet.');
+    return;
+  }
+
+  tbody.innerHTML = rows.map(r => {
+    const stars = Math.max(1, Math.min(5, Number(r.rating || 5)));
+    const starHtml = `<span style="color:#EAB308;font-size:1rem;letter-spacing:1px;">${'★'.repeat(stars)}</span><span style="color:#CBD5E1;font-size:1rem;">${'★'.repeat(5 - stars)}</span> <strong style="font-size:0.84rem;color:var(--adm-navy);">(${stars}/5)</strong>`;
+    return `
+      <tr>
+        <td>
+          <div style="font-weight:700;color:var(--adm-navy);">${escHtml(r.name || 'Student')}</div>
+          <span class="adm-uid-chip" style="margin-top:4px;display:inline-block;">${escHtml(r.studentId || '—')}</span>
+        </td>
+        <td>
+          <div style="font-weight:600;color:var(--adm-navy);">${escHtml(r.domainName || '—')}</div>
+          <div style="font-size:0.8rem;color:var(--adm-muted);">${escHtml(r.mode || 'Online')}</div>
+        </td>
+        <td style="font-family:'JetBrains Mono',monospace;font-size:0.88rem;">${escHtml(r.phone || '—')}</td>
+        <td style="white-space:nowrap;">${starHtml}</td>
+        <td style="max-width:340px;font-size:0.88rem;color:var(--adm-slate);">${escHtml(r.message || '')}</td>
+        <td style="font-size:0.84rem;color:var(--adm-muted);">${fmtDate(r.createdAt, true)}</td>
       </tr>`;
   }).join('');
 }
