@@ -148,6 +148,11 @@ function maybeShowWhatsAppGroupModal() {
   if (modal) modal.classList.remove('hidden');
 }
 
+function openWhatsAppGroupModal() {
+  const modal = document.getElementById('wa-group-modal');
+  if (modal) modal.classList.remove('hidden');
+}
+
 function closeWhatsAppGroupModal() {
   const modal = document.getElementById('wa-group-modal');
   if (modal) modal.classList.add('hidden');
