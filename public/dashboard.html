@@ -4738,6 +4738,48 @@
     </div>
   </div>
 
+  <!-- Floating NPSBCET WhatsApp Group Button (shown only for New Prince Shri Bhavani students) -->
+  <button type="button" id="floating-npsbcet-btn" class="hidden" onclick="openNpsbcetModal()" title="NPSBCET WhatsApp Groups" aria-label="NPSBCET WhatsApp Groups" style="position:fixed;right:20px;bottom:124px;z-index:9500;display:inline-flex;align-items:center;gap:8px;background:#0F172A;color:#ffffff;border:2px solid #38BDF8;border-radius:999px;padding:10px 18px;font-weight:800;font-size:0.86rem;cursor:pointer;box-shadow:0 10px 26px rgba(15,23,42,0.28);">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#38BDF8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+    <span>NPSBCET</span>
+  </button>
+
+  <!-- NPSBCET WhatsApp Groups Modal -->
+  <div id="npsbcet-wa-modal" class="hidden" role="dialog" aria-modal="true" aria-labelledby="npsbcet-modal-title" onclick="if (event.target === this) closeNpsbcetModal()" style="position:fixed;inset:0;z-index:9999;background:rgba(15,23,42,0.58);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:16px;">
+    <div style="background:#ffffff;border-radius:18px;max-width:460px;width:100%;padding:24px 24px 20px;box-shadow:0 24px 60px rgba(15,23,42,0.22);border:1px solid #D8E2EC;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px;">
+        <div>
+          <span style="display:inline-block;background:#E0F2FE;color:#0369A1;font-size:0.7rem;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;padding:3px 10px;border-radius:999px;">NPSBCET EXCLUSIVE</span>
+          <h3 id="npsbcet-modal-title" style="margin:8px 0 4px;font-family:'Space Grotesk',sans-serif;font-size:1.2rem;color:#0F172A;">NPSBCET WhatsApp Groups</h3>
+          <p style="margin:0;font-size:0.84rem;color:#475569;line-height:1.45;">Select your New Prince Shri Bhavani College batch group below to join.</p>
+        </div>
+        <button type="button" onclick="closeNpsbcetModal()" aria-label="Close" style="background:#F1F5F9;border:none;border-radius:8px;width:30px;height:30px;cursor:pointer;font-size:1.1rem;color:#475569;display:inline-flex;align-items:center;justify-content:center;">&times;</button>
+      </div>
+
+      <div style="display:grid;gap:10px;margin:16px 0;">
+        <a href="https://chat.whatsapp.com/Gba5cobUqoyB8S2NSA7L69" target="_blank" rel="noopener" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-radius:12px;background:#F0FDF4;border:1.5px solid #86EFAC;text-decoration:none;color:#14532D;font-weight:700;">
+          <div>
+            <div style="font-size:0.95rem;">Batch 1 &mdash; NPSBCET</div>
+            <div style="font-size:0.76rem;color:#166534;font-weight:500;">Tap to join NPSBCET Batch 1</div>
+          </div>
+          <span style="background:#16A34A;color:#fff;padding:6px 12px;border-radius:8px;font-size:0.8rem;white-space:nowrap;">Join Batch 1 &rarr;</span>
+        </a>
+
+        <a href="https://chat.whatsapp.com/LjMzEenLpB3Iet2L9UDJA0" target="_blank" rel="noopener" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-radius:12px;background:#EFF6FF;border:1.5px solid #93C5FD;text-decoration:none;color:#1E3A8A;font-weight:700;">
+          <div>
+            <div style="font-size:0.95rem;">Batch 2 &mdash; NPSBCET</div>
+            <div style="font-size:0.76rem;color:#1D4ED8;font-weight:500;">Tap to join NPSBCET Batch 2</div>
+          </div>
+          <span style="background:#2563EB;color:#fff;padding:6px 12px;border-radius:8px;font-size:0.8rem;white-space:nowrap;">Join Batch 2 &rarr;</span>
+        </a>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;">
+        <button type="button" onclick="closeNpsbcetModal()" class="btn btn-outline btn-sm" style="padding:7px 14px;border-radius:8px;border:1px solid #CBD5E1;background:#fff;color:#334155;font-weight:600;cursor:pointer;">Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Floating WhatsApp Group Button -->
   <button type="button" id="floating-wa-btn" onclick="openWhatsAppGroupModal()" title="Join Batch 1 or Batch 2 WhatsApp Group" aria-label="Join WhatsApp Group" style="position:fixed;right:20px;bottom:72px;z-index:9500;display:inline-flex;align-items:center;gap:8px;background:#16A34A;color:#ffffff;border:2px solid #ffffff;border-radius:999px;padding:10px 18px;font-weight:700;font-size:0.88rem;cursor:pointer;box-shadow:0 10px 26px rgba(22,163,74,0.34);">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>

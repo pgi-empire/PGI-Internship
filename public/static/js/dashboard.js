@@ -162,6 +162,16 @@ function closeWhatsAppGroupModal() {
   if (modal) modal.classList.add('hidden');
 }
 
+function openNpsbcetModal() {
+  const modal = document.getElementById('npsbcet-wa-modal');
+  if (modal) modal.classList.remove('hidden');
+}
+
+function closeNpsbcetModal() {
+  const modal = document.getElementById('npsbcet-wa-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
 let selectedFeedbackRating = 0;
 
 function openFeedbackModal() {
@@ -332,6 +342,11 @@ function renderStudentInfo(s, t) {
     suppEnroll.className = `asg-state-badge ${t.enrollmentId ? 'submitted' : 'pending'}`;
   }
   setText('ov-console-id', `$ pgi-verify --student ${sid} --track "${track}"`);
+  const npsBtn = document.getElementById('floating-npsbcet-btn');
+  if (npsBtn) {
+    const isNpsbcet = /new\s*prince\s*shri\s*bhavani|npsbcet/i.test(String(s.college || ''));
+    npsBtn.classList.toggle('hidden', !isNpsbcet);
+  }
   renderAttendanceCheckinCard(t.todayAttendance);
 }
 
