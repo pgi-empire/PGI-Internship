@@ -129,7 +129,11 @@ async function initDashboard() {
 
     loadSyllabusTrack(initialTrack);
     loadNotifications();
-    maybeShowWhatsAppGroupModal();
+    if (p.get('feedback') === '1') {
+      openFeedbackModal();
+    } else {
+      maybeShowWhatsAppGroupModal();
+    }
   } catch (err) {
     console.error('[Dashboard Boot Error]', err);
     const h = document.getElementById('welcome-heading');

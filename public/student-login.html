@@ -721,7 +721,11 @@
 
         setMsg('login-msg', 'Authenticated! Entering Student Portal...', true);
         setTimeout(() => {
-          window.location.href = 'dashboard.html';
+          const qp = new URLSearchParams(window.location.search);
+          const next = qp.get('feedback') === '1' || qp.get('redirect') === 'feedback'
+            ? 'dashboard.html?feedback=1'
+            : 'dashboard.html';
+          window.location.href = next;
         }, 450);
       } catch (err) {
         setMsg('login-msg', err.message || 'Authentication failed');
