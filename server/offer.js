@@ -46,7 +46,8 @@ export function buildOfferPDF(o) {
     const candidateAddress = String(o.address || '').trim() || [o.email, o.phone].filter(Boolean).join(' · ') || 'Address on File';
     const domain = String(o.domain || o.course || 'Full-Stack Web Development').trim();
     const mode = String(o.mode || 'Online').trim();
-    const duration = String(o.duration || '30 hours').trim();
+    const rawDuration = String(o.duration || '').trim();
+    const duration = (!rawDuration || /30\s*hours?/i.test(rawDuration)) ? '1 Month' : rawDuration;
     const dateStr = fmtOfferDate(o.enrolledAt);
 
     doc.x = LEFT;
@@ -117,13 +118,20 @@ export function buildOfferPDF(o) {
       .text('Warm Regards,', { width: W })
       .text('Plant Green Inertia Pvt. Ltd.', { width: W });
 
-    // Authorized Signatory Line
-    doc.moveDown(1.3);
+    // Authorized Signatory Line + Manager Signature
+    doc.moveDown(0.5);
+    try {
+      doc.image(A('manager-signature.png'), LEFT, doc.y, { height: 34 });
+      doc.y += 36;
+    } catch {
+      doc.moveDown(1.0);
+    }
     const sigLineY = doc.y;
     doc.lineWidth(0.75).strokeColor('#475569').moveTo(LEFT, sigLineY).lineTo(612 - LEFT, sigLineY).stroke();
     doc.y = sigLineY + 5;
     doc.font('Helvetica').fontSize(10).fillColor('#111827')
-      .text('Authorized Signatory', LEFT, doc.y, { width: W });
+      .text('Authorized Signatory', LEFT, doc.y, { width: W })
+      .text('Designation: Manager', LEFT, doc.y + 1, { width: W });
 
     // Candidate Acceptance Section
     doc.moveDown(1.2);
