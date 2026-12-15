@@ -98,7 +98,7 @@ export function buildOfferPDF(o) {
     writeTerm('Internship Duration', duration);
     writeTerm('Mode', mode);
     writeTerm('Work Location', 'Plant Green Inertia Pvt. Ltd., No.4, 1st Floor, Alapakkam Main Road, Maduravoyal, Chennai - 600095');
-    writeTerm('Working Days', 'Monday to Saturday');
+    writeTerm('Working Days', 'Monday to Friday');
 
     doc.moveDown(0.45);
 
