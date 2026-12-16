@@ -125,8 +125,8 @@ test('parseYouTubeUrl handles watch, youtu.be, shorts, live, and rejects non-You
   assert.equal(parseYouTubeUrl('not a url'), null);
 });
 
-test('all 13 curriculum tracks match PDF 10-day 30h structure and strict domain video matching', () => {
-  assert.equal(SYLLABUS_TRACKS.length, 13);
+test('all 14 curriculum tracks match PDF 10-day 30h structure and strict domain video matching', () => {
+  assert.equal(SYLLABUS_TRACKS.length, 14);
   for (const t of SYLLABUS_TRACKS) {
     assert.ok(t.overview && t.overview.length > 20, `Expected PDF overview for ${t.title}`);
     assert.ok(Array.isArray(t.toolsCovered) && t.toolsCovered.length >= 3, `Expected toolsCovered for ${t.title}`);

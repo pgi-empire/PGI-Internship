@@ -1896,7 +1896,8 @@ function openAddStudentModal(defaultMethod = 'unpaid', existingStudent = null) {
                 'Artificial Intelligence & Machine Learning',
                 'Data Science & Analytics',
                 'UI/UX Design',
-                'IoT & Embedded Systems'
+                'IoT & Embedded Systems',
+                'Cyber Security'
               ]},
               { group: 'Non-Technical Tracks', items: [
                 'Human Resource Management',
@@ -4483,6 +4484,7 @@ const WINTER_VIDEO_TRACKS = [
   'Data Science & Analytics',
   'UI/UX Design',
   'IoT & Embedded Systems',
+  'Cyber Security',
   'Human Resource Management',
   'Marketing',
   'Finance & Accounting',

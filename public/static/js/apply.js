@@ -57,7 +57,8 @@ document.addEventListener('DOMContentLoaded', () => {
       'Artificial Intelligence & Machine Learning',
       'Data Science & Analytics',
       'UI/UX Design',
-      'IoT & Embedded Systems'
+      'IoT & Embedded Systems',
+      'Cyber Security'
     ],
     'Non-Technical': [
       'Human Resource Management',

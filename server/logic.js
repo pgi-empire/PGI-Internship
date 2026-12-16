@@ -750,6 +750,77 @@ export const SYLLABUS_TRACKS = [
     ])
   },
   {
+    id: 'tech-cyber',
+    domainType: 'Technical',
+    title: 'Cyber Security',
+    duration: '30 Hours (10 Modules)',
+    pdfUrl: '/static/pdf/PGI_Winter_Internship_Complete_Syllabus.pdf',
+    overview: 'Learn how to keep devices, accounts, networks, and data safe. Understand common online threats, practise safe digital habits, and explore beginner-level security tools in a legal and ethical way.',
+    toolsCovered: ['Windows or Linux', 'VirtualBox', 'Google Chrome', 'Password manager', 'Wireshark (basic demo)', 'Online practice labs'],
+    modules: buildTrackModules([
+      {
+        title: 'Introduction to Cyber Security',
+        description: 'Understand what cyber security means and why it matters. Learn confidentiality, integrity, and availability, and the common types of cyber threats.',
+        project: 'Prepare a chart of common cyber threats with simple examples.',
+        topics: ['Meaning & importance of cyber security', 'CIA triad (Confidentiality, Integrity, Availability)', 'Common cyber threat types', 'Project: Common cyber threats chart']
+      },
+      {
+        title: 'Safe Computing & Password Security',
+        description: 'Learn how to create strong passwords, use a password manager, and turn on two-factor authentication for important accounts.',
+        project: 'Create a personal password safety checklist.',
+        topics: ['Strong password creation rules', 'Using a password manager', 'Two-factor authentication (2FA)', 'Project: Personal password safety checklist']
+      },
+      {
+        title: 'Malware & Online Scams',
+        description: 'Understand viruses, ransomware, spyware, phishing emails, and fake websites. Learn the warning signs of common online scams.',
+        project: 'Identify warning signs in sample phishing messages.',
+        topics: ['Viruses, ransomware & spyware', 'Phishing emails & fake websites', 'Spotting online scam red flags', 'Project: Phishing warning signs analysis']
+      },
+      {
+        title: 'Networking Basics for Security',
+        description: 'Learn about IP addresses, Wi-Fi, routers, ports, and how data travels. Understand the basics of firewalls and safe Wi-Fi use.',
+        project: 'Draw a simple home network diagram and mark its security points.',
+        topics: ['IP addresses, routers & ports', 'How data travels over networks', 'Firewalls & safe Wi-Fi practices', 'Project: Home network security diagram']
+      },
+      {
+        title: 'Operating System & Device Security',
+        description: 'Practise system updates, user accounts, antivirus tools, and data backups. Explore basic Linux commands in a virtual machine.',
+        project: 'Prepare a device security checklist.',
+        topics: ['System updates & user accounts', 'Antivirus tools & data backups', 'Basic Linux commands in VirtualBox', 'Project: Device security checklist']
+      },
+      {
+        title: 'Data Protection & Encryption',
+        description: 'Understand why data needs protection. Learn the basic ideas of encryption, hashing, and safe file sharing.',
+        project: 'Encrypt and decrypt a sample text file using a beginner tool.',
+        topics: ['Why data protection matters', 'Encryption vs hashing basics', 'Safe file sharing habits', 'Project: Sample file encryption & decryption']
+      },
+      {
+        title: 'Web & Email Security',
+        description: 'Learn about HTTPS, safe browsing, cookies, and secure email habits. Understand common website risks such as weak logins and data leaks.',
+        project: 'Check a sample website and email for safety signs.',
+        topics: ['HTTPS, safe browsing & cookies', 'Secure email practices', 'Weak logins & data leak risks', 'Project: Website & email safety check']
+      },
+      {
+        title: 'Ethical Hacking Basics & Vulnerabilities',
+        description: 'Understand ethical hacking, legal limits, and what a vulnerability is. Practise only in a safe, permitted learning environment.',
+        project: 'Complete a beginner lab on a legal practice platform.',
+        topics: ['Ethical hacking & legal boundaries', 'What is a vulnerability?', 'Safe permitted lab environments', 'Project: Beginner legal practice lab']
+      },
+      {
+        title: 'Mini Project Development',
+        description: 'Combine the topics learned so far to check the security of a sample home or small-office setup and note the risks found.',
+        project: 'Build a simple security audit report with suggested improvements.',
+        topics: ['Auditing home / small-office setup', 'Identifying security risks', 'Recommending practical fixes', 'Project: Simple security audit report']
+      },
+      {
+        title: 'Incident Response & Project Presentation',
+        description: 'Learn what to do when an account is hacked or data is lost, and how to report cyber crime in India. Explain the completed project.',
+        project: 'Present the security audit report and an incident response checklist.',
+        topics: ['Steps when hacked or data is lost', 'Reporting cyber crime in India', 'Presenting the security audit', 'Project: Audit & incident response presentation']
+      }
+    ])
+  },
+  {
     id: 'nontech-hr',
     domainType: 'Non-Technical',
     title: 'Human Resource Management',
@@ -1198,6 +1269,9 @@ const DOMAIN_ALIASES = new Map([
   ['business analytics & data', 'Data Science & Analytics'],
   ['ui/ux design', 'UI/UX Design'],
   ['iot & embedded systems', 'IoT & Embedded Systems'],
+  ['cyber security', 'Cyber Security'],
+  ['cybersecurity', 'Cyber Security'],
+  ['cyber', 'Cyber Security'],
   ['human resource management', 'Human Resource Management'],
   ['marketing', 'Marketing'],
   ['finance & accounting', 'Finance & Accounting'],
