@@ -259,14 +259,14 @@ test('filterAndSortOfficialCourses exposes only official 7 Technical + 6 Non-Tec
   ];
 
   const out = filterAndSortOfficialCourses(mixedRows);
-  assert.equal(out.length, 13);
+  assert.equal(out.length, 14);
   assert.deepEqual(
     out.map(c => c.title),
     SYLLABUS_TRACKS.map(t => t.title)
   );
   const techCount = out.filter(c => c.domainType === 'Technical').length;
   const nonTechCount = out.filter(c => c.domainType === 'Non-Technical').length;
-  assert.equal(techCount, 7);
+  assert.equal(techCount, 8);
   assert.equal(nonTechCount, 6);
   assert.equal(out.some(c => /Cloud Deployment|Business Analysis|Digital Operations|Mobile App Development/i.test(c.title)), false);
 });
