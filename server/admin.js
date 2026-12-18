@@ -131,11 +131,20 @@ export async function getOverviewStats(db, B = null) {
   const S = (batch, q) => (batch && batch.id) ? q.eq('batch_id', batch.id) : q;
   const safeRows = async (q) => {
     try {
-      const { data, error } = await q;
-      if (error) {
-        return null;
+      if (typeof q.range !== 'function') {
+        const { data, error } = await q;
+        return error ? null : (data || []);
       }
-      return data || [];
+      const all = [];
+      const PAGE = 1000;
+      for (let from = 0; from < 50000; from += PAGE) {
+        const { data, error } = await q.range(from, from + PAGE - 1);
+        if (error) return all.length ? all : null;
+        if (!Array.isArray(data) || !data.length) break;
+        all.push(...data);
+        if (data.length < PAGE) break;
+      }
+      return all;
     } catch {
       return null;
     }
@@ -323,7 +332,23 @@ export function mountAdmin({ app, db, auth, wrap, fail, reportData, sendPdf, bui
   };
 
   const A = (m, p, f) => app[m]('/api/admin' + p, auth, adminOnly, wrap(f));
-  const rows = async q => { const { data, error } = await q; if (error) throw fail(500, error.message); return data || []; };
+  const rows = async q => {
+    if (typeof q.range !== 'function') {
+      const { data, error } = await q;
+      if (error) throw fail(500, error.message);
+      return data || [];
+    }
+    const all = [];
+    const PAGE = 1000;
+    for (let from = 0; from < 50000; from += PAGE) {
+      const { data, error } = await q.range(from, from + PAGE - 1);
+      if (error) throw fail(500, error.message);
+      if (!Array.isArray(data) || !data.length) break;
+      all.push(...data);
+      if (data.length < PAGE) break;
+    }
+    return all;
+  };
 
   // Helper to log all administrative actions
   async function logAudit(req, action, targetType, targetId, details = {}) {
